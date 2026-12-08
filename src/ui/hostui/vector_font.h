@@ -1,0 +1,67 @@
+// Portions copyright (c) 2026, Pinyon Shift contributors (BSD 3-Clause: see THIRD_PARTY_NOTICES.md).
+// Copyright (c) 2026, i2kiselev (BSD 3-Clause: see LICENSE in the repository root).
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <unordered_map>
+#include <vector>
+
+namespace fm4_static_recomp::hostui {
+
+// An 8-bit coverage bitmap. `left` and `top` place its top-left texel
+// relative to the pen position on the baseline, in pixels with y down.
+struct GlyphBitmap {
+  int width = 0;
+  int height = 0;
+  int left = 0;
+  int top = 0;
+  std::vector<uint8_t> alpha;
+};
+
+// A FontCompiler vector font (`*_vector_aa.dt`, CAFF asset "vfont") from the
+// title's Fonts.zip (FM4's and FH1's share the format). Glyphs are triangle
+// meshes in ems; Rasterize reproduces on the CPU the coverage rule the title's
+// VectorFont shader applies.
+class VectorFont {
+ public:
+  struct Glyph {
+    uint32_t code_point = 0;
+    float advance = 0.0f;   // ems
+    float offset_x = 0.0f;  // ems, added to every vertex
+    uint32_t first_vertex = 0;
+    uint32_t vertex_count = 0;
+    uint32_t first_index = 0;
+    uint32_t triangle_count = 0;
+  };
+
+  static std::optional<VectorFont> Parse(std::span<const uint8_t> data);
+
+  const Glyph* Find(uint32_t code_point) const;
+  // Line metrics in ems: the design ascent and descent over their sum.
+  float ascent() const { return ascent_; }
+  float descent() const { return descent_; }
+  size_t glyph_count() const { return glyphs_.size(); }
+
+  // Coverage of `glyph` at `pixels_per_em`, sampled at pixel centres.
+  GlyphBitmap Rasterize(const Glyph& glyph, float pixels_per_em) const;
+
+ private:
+  struct Vertex {
+    float x;  // |x| + offset, ems
+    float y;  // ems, up
+    float u;
+    float v;
+    float s;  // +1 inside the outline, -1 outside
+  };
+
+  std::vector<Glyph> glyphs_;
+  std::unordered_map<uint32_t, size_t> by_code_point_;
+  std::vector<uint16_t> raw_vertices_;  // x, y, z, w per vertex, host order
+  std::vector<uint16_t> indices_;
+  float ascent_ = 0.75f;
+  float descent_ = 0.25f;
+};
+
+}  // namespace fm4_static_recomp::hostui
