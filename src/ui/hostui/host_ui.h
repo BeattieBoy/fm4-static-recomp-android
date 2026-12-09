@@ -64,6 +64,15 @@ class HostUi final : public rex::ui::UIDrawer, public rex::ui::WindowInputListen
   // Opens on `tab`; LB and RB (or a click on a title) switch tabs, leaving the shown one as
   // back would. Fails (and logs) when the title's UI assets cannot be loaded.
   bool Open(std::vector<MenuTab> tabs, size_t tab);
+  struct OverlayDisc {
+    float x = 0.0f, y = 0.0f, radius = 0.0f;
+    std::string label;
+    bool pressed = false;
+  };
+  void SetOverlaySource(std::function<std::vector<OverlayDisc>()> source) {
+    overlay_source_ = std::move(source);
+  }
+  void HudChanged();
   void SetMenuKeys(MenuKeys keys);
   // The guest gets its input back only once no pad button or key is held,
   // so the press that closed the menu does not also reach the title.
@@ -118,6 +127,11 @@ class HostUi final : public rex::ui::UIDrawer, public rex::ui::WindowInputListen
   int StickSlideSteps(int16_t thumb_lx, uint64_t now_ms);
   void RequestPaint();
   void PacePaint();
+  void EnsureDrawer();
+  void ReleaseDrawer();
+  bool HasHud() const;
+  void DrawOverlay(rex::ui::UIDrawContext& context);
+  void DrawDisc(float x, float y, float radius, uint32_t color);
   void SetGuestUiActive(bool active);
   void FinishClose();
   bool InputReleased();
@@ -165,6 +179,8 @@ class HostUi final : public rex::ui::UIDrawer, public rex::ui::WindowInputListen
   // Whether the drawer, the input listener and the guest input capture are
   // registered: from Open until the input is released after Close.
   bool registered_ = false;
+  bool drawer_registered_ = false;
+  std::function<std::vector<OverlayDisc>()> overlay_source_;
   // Closed, waiting for held buttons and keys to be released.
   bool draining_ = false;
   std::chrono::steady_clock::time_point drain_started_;

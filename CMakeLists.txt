@@ -62,6 +62,7 @@ set(FM4_HOST_SOURCES
     src/ui/controls_page.cpp
     src/ui/gameplay_page.cpp
     src/ui/graphics_page.cpp
+    src/ui/touch_pad.cpp
     src/ui/hostui/glyph_atlas.cpp
     src/ui/hostui/host_ui.cpp
     src/ui/hostui/menu.cpp

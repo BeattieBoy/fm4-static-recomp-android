@@ -148,16 +148,8 @@ public class SetupActivity extends Activity implements View.OnClickListener {
         super.onCreate(savedInstanceState);
         File external = getExternalFilesDir(null);
         base = external != null ? external : getFilesDir();
-        Intent intent = getIntent();
-        boolean asked = intent != null && (SETUP_ACTION.equals(intent.getAction())
-                || intent.getBooleanExtra("setup", false));
-        if (gameReady() && !asked) {
-            startGame();
-            return;
-        }
         buildLayout();
         refresh();
-        startDiscovery();
         installReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent status) {
@@ -180,6 +172,7 @@ public class SetupActivity extends Activity implements View.OnClickListener {
     }
 
     private void startGame() {
+        LauncherSettings.sync(this, base);
         Intent game = new Intent(this, Fm4Activity.class);
         Intent intent = getIntent();
         if (intent != null && intent.getExtras() != null) {
@@ -257,26 +250,33 @@ public class SetupActivity extends Activity implements View.OnClickListener {
                     .setPadding(0, dp(12), 0, 0);
         }
 
-        text(column, "From your PC over Wi-Fi", 18, ACCENT, true).setPadding(0, dp(16), 0, 0);
-        text(column, "On the PC, open the FM4 Recomp launcher, choose Android, then Share on Wi-Fi, "
+        playButton = button(column, "Play");
+        playButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
+        ((LinearLayout.LayoutParams) playButton.getLayoutParams()).topMargin = dp(14);
+        LinearLayout wifiBox = new LinearLayout(this);
+        wifiBox.setOrientation(LinearLayout.VERTICAL);
+        wifiBox.setVisibility(View.GONE);
+        column.addView(wifiBox);
+        text(wifiBox, "From your PC over Wi-Fi", 18, ACCENT, true).setPadding(0, dp(16), 0, 0);
+        text(wifiBox, "On the PC, open the FM4 Recomp launcher, choose Android, then Share on Wi-Fi, "
                 + "and keep that panel open. This device and the PC must be on the same network.",
                 14, MUTED, false);
-        discoveryText = text(column, "Looking for the PC…", 14, Color.WHITE, false);
-        addressField = field(column, "PC address, such as 192.168.1.20",
+        discoveryText = text(wifiBox, "Looking for the PC…", 14, Color.WHITE, false);
+        addressField = field(wifiBox, "PC address, such as 192.168.1.20",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        codeField = field(column, "Six-digit code from the launcher", InputType.TYPE_CLASS_NUMBER);
+        codeField = field(wifiBox, "Six-digit code from the launcher", InputType.TYPE_CLASS_NUMBER);
         codeField.setFilters(new InputFilter[] {new InputFilter.LengthFilter(6)});
-        connectButton = button(column, "Connect");
-        updateText = text(column, "", 14, ACCENT, false);
+        connectButton = button(wifiBox, "Connect");
+        updateText = text(wifiBox, "", 14, ACCENT, false);
         updateText.setVisibility(View.GONE);
-        updateButton = button(column, "Install update");
+        updateButton = button(wifiBox, "Install update");
         updateButton.setVisibility(View.GONE);
         groupsBox = new LinearLayout(this);
         groupsBox.setOrientation(LinearLayout.VERTICAL);
-        column.addView(groupsBox);
-        spaceText = text(column, "", 13, MUTED, false);
+        wifiBox.addView(groupsBox);
+        spaceText = text(wifiBox, "", 13, MUTED, false);
         spaceText.setVisibility(View.GONE);
-        copyButton = button(column, "Copy to this device");
+        copyButton = button(wifiBox, "Copy to this device");
         copyButton.setVisibility(View.GONE);
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(1000);
@@ -293,6 +293,8 @@ public class SetupActivity extends Activity implements View.OnClickListener {
                 + "and choose it here. It is copied into the app; you can delete the copy afterwards.",
                 14, MUTED, false);
         folderButton = button(column, "Choose folder…");
+
+        LauncherSettings.attach(this, column, base);
 
         text(column, "Experimental", 18, ACCENT, true).setPadding(0, dp(20), 0, 0);
         text(column, "For GPUs the game closes on at start, such as Mali (Google Tensor, Exynos, "
@@ -315,9 +317,6 @@ public class SetupActivity extends Activity implements View.OnClickListener {
         });
         column.addView(vertexStoresCheck);
 
-        playButton = button(column, "Play");
-        playButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        ((LinearLayout.LayoutParams) playButton.getLayoutParams()).topMargin = dp(24);
         setContentView(scroll);
     }
 
@@ -352,8 +351,7 @@ public class SetupActivity extends Activity implements View.OnClickListener {
     private void refresh() {
         boolean ready = gameReady();
         intro.setText(ready
-                ? "The game is installed. Copy more from your PC here: title update v4, DLC, Rally data, "
-                  + "the PC's mods and radio stations, your PC's save or a fresh copy of the game files."
+                ? "Game is installed and ready. Choose FPS, resolution and touch settings below, then tap Play."
                 : "The game files are not on this device yet. They come from your PC, where the game was "
                   + "built from your own disc. About 8 GB is needed.");
         playButton.setEnabled(ready && !busy);

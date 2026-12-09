@@ -57,6 +57,7 @@
 #include "ui/graphics_page.h"
 #include "ui/guest_frame_stats.h"
 #include "ui/hostui/host_ui.h"
+#include "ui/touch_pad.h"
 #include "ui/hostui/ui_fonts.h"
 
 REXCVAR_DECLARE(std::string, fm4_config_root);
@@ -135,6 +136,17 @@ class Fm4App final : public rex::ReXApp {
     }
     config.gpu_plugin = "fh1";
     fm4_static_recomp::ConfigureScriptedInput(config);
+    if (rex::cvar::GetFlagByName("fm4_touch_controls") != "off" && config.input_factory) {
+      config.input_factory = [base = config.input_factory](bool tool_mode) {
+        auto input = base(tool_mode);
+        if (!tool_mode) {
+          if (auto* system = dynamic_cast<rex::input::InputSystem*>(input.get())) {
+            system->AddDriver(fm4_static_recomp::ui::TouchPad::Get().CreateDriver());
+          }
+        }
+        return input;
+      };
+    }
     fm4_static_recomp::ApplyBuiltInDefaults(fm4_static_recomp::DefaultStage::kBeforeGpuPlugin);
     // The GPU settings are registered by the plugin, so it is loaded here
     // rather than by the app, and the saved values reach them before the GPU
@@ -264,6 +276,44 @@ class Fm4App final : public rex::ReXApp {
       }
     });
     InstallKeyboard();
+    if (rex::cvar::GetFlagByName("fm4_touch_controls") != "off" && window() && immediate_drawer() &&
+        runtime() && runtime()->graphics_system() && runtime()->graphics_system()->presenter()) {
+      if (!host_ui_) {
+        host_ui_ = std::make_unique<fm4_static_recomp::hostui::HostUi>(
+            *this, *runtime()->graphics_system()->presenter(), *immediate_drawer(), *window(),
+            static_cast<rex::input::InputSystem*>(runtime()->input_system()), game_data_root(),
+            CurrentMenuKeys());
+      }
+      auto& pad = fm4_static_recomp::ui::TouchPad::Get();
+      window()->AddInputListener(&pad, 0);
+      pad.SetChangedCallback([this] {
+        if (window()) {
+          window()->app_context().CallInUIThreadDeferred([this] {
+            if (host_ui_) {
+              host_ui_->HudChanged();
+            }
+          });
+        }
+      });
+      host_ui_->SetOverlaySource([this] {
+        std::vector<fm4_static_recomp::hostui::HostUi::OverlayDisc> discs;
+        auto& pad = fm4_static_recomp::ui::TouchPad::Get();
+        if (!window() || !pad.Visible() || (host_ui_ && host_ui_->is_open())) {
+          return discs;
+        }
+        for (const auto& shape : pad.Shapes(float(window()->GetActualPhysicalWidth()),
+                                            float(window()->GetActualPhysicalHeight()))) {
+          discs.push_back({shape.x, shape.y, shape.radius, shape.stick ? "" : shape.label,
+                           shape.pressed && !shape.stick});
+          if (shape.stick) {
+            discs.push_back(
+                {shape.stick_x, shape.stick_y, shape.radius * 0.45f, "", shape.pressed});
+          }
+        }
+        return discs;
+      });
+      host_ui_->HudChanged();
+    }
     fm4_static_recomp::InitializeCustomMusic();
     if (!REXCVAR_GET(controller_vibration)) {
       rex::cvar::SetFlagByName("pad_rumble_strength", "0");
@@ -314,6 +364,11 @@ class Fm4App final : public rex::ReXApp {
     if (auto* const input_system =
             runtime() ? static_cast<rex::input::InputSystem*>(runtime()->input_system()) : nullptr) {
       input_system->SetKeyboardStateFilter(nullptr);
+    }
+    auto& pad = fm4_static_recomp::ui::TouchPad::Get();
+    pad.SetChangedCallback(nullptr);
+    if (window()) {
+      window()->RemoveInputListener(&pad);
     }
     host_ui_.reset();
     fullscreen_toggle_.reset();

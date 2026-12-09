@@ -11,7 +11,13 @@ import android.system.ErrnoException;
 import android.system.Os;
 import android.util.Log;
 import android.view.Display;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.graphics.Matrix;
+import android.view.MotionEvent;
+import android.view.View;
 import android.view.WindowManager;
+import org.libsdl.app.SDLSurface;
 import android.widget.Toast;
 
 import java.io.BufferedReader;
@@ -87,6 +93,7 @@ public class Fm4Activity extends SDLActivity {
             setDefaultEnvironment("PINYON_SHIFT_RALLY_PREPARED", "1");
         }
         applyPendingMods(base);
+        copyBundledShaderCache(base);
         // The build's provenance, packaged as an asset, for logs and crash
         // reports (the game reads it beside the executable elsewhere).
         File manifest = new File(getFilesDir(), "pinyon_shift_build.json");
@@ -147,6 +154,58 @@ public class Fm4Activity extends SDLActivity {
     // The C++ runtime first, then the ReXGlue runtime, which holds SDL and
     // registers its Java natives when loaded, then the game (libmain.so),
     // whose SDL_main SDL calls.
+    @Override
+    protected SDLSurface createSDLSurface(Context context) {
+        SharedPreferences prefs = getSharedPreferences("fm4_launcher", MODE_PRIVATE);
+        String mode = prefs.getString("surface_res", "native");
+        int targetH = "720p".equals(mode) ? 720 : ("540p".equals(mode) ? 540 : ("480p".equals(mode) ? 480 : 0));
+        if (targetH <= 0) {
+            return super.createSDLSurface(context);
+        }
+        Display display = getDisplay();
+        int pw = 1920, ph = 1080;
+        if (display != null) {
+            Display.Mode m = display.getMode();
+            pw = Math.max(m.getPhysicalWidth(), m.getPhysicalHeight());
+            ph = Math.max(1, Math.min(m.getPhysicalWidth(), m.getPhysicalHeight()));
+        }
+        if (targetH >= ph) {
+            return super.createSDLSurface(context);
+        }
+        final int w = (Math.round(targetH * (float) pw / (float) ph)) & ~1;
+        final int h = targetH & ~1;
+        SDLSurface surface = new SDLSurface(context) {
+            @Override
+            public boolean onTouch(View v, MotionEvent event) {
+                int vw = v.getWidth();
+                int vh = v.getHeight();
+                if (vw > 0 && vh > 0 && (vw != w || vh != h)) {
+                    Matrix matrix = new Matrix();
+                    matrix.setScale((float) w / (float) vw, (float) h / (float) vh);
+                    MotionEvent scaled = MotionEvent.obtain(event);
+                    scaled.transform(matrix);
+                    boolean handled = super.onTouch(v, scaled);
+                    scaled.recycle();
+                    return handled;
+                }
+                return super.onTouch(v, event);
+            }
+        };
+        surface.getHolder().setFixedSize(w, h);
+        return surface;
+    }
+
+    private void copyBundledShaderCache(File base) {
+        File dst = new File(base, "state/cache/shaders/shareable/4D530910.fbo.vk.xpso");
+        if (dst.isFile() && dst.length() > 0) return;
+        dst.getParentFile().mkdirs();
+        try (InputStream in = getAssets().open("shaders/4D530910.fbo.vk.xpso");
+             OutputStream out = new FileOutputStream(dst)) {
+            byte[] buf = new byte[8192];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+        } catch (IOException ignored) {}
+    }
+
     @Override
     protected String[] getLibraries() {
         return new String[] {"c++_shared", "rexruntime", "main"};

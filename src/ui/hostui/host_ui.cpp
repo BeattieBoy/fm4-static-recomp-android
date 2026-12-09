@@ -2,6 +2,8 @@
 // Copyright (c) 2026, i2kiselev (BSD 3-Clause: see LICENSE in the repository root).
 #include "ui/hostui/host_ui.h"
 
+#include "ui/touch_pad.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -182,6 +184,21 @@ HostUi::~HostUi() {
   alive_.reset();
   screen_.reset();
   FinishClose();
+  ReleaseDrawer();
+}
+
+void HostUi::EnsureDrawer() {
+  if (!drawer_registered_) {
+    drawer_registered_ = true;
+    presenter_.AddUIDrawerFromUIThread(this, kZOrder);
+  }
+}
+
+void HostUi::ReleaseDrawer() {
+  if (drawer_registered_) {
+    drawer_registered_ = false;
+    presenter_.RemoveUIDrawerFromUIThread(this);
+  }
 }
 
 bool HostUi::LoadAssets() {
@@ -282,7 +299,7 @@ bool HostUi::Open(std::vector<MenuTab> tabs, size_t tab) {
   if (!registered_) {
     registered_ = true;
     SetGuestUiActive(true);
-    presenter_.AddUIDrawerFromUIThread(this, kZOrder);
+    EnsureDrawer();
     window_.AddInputListener(this, kZOrder);
   }
   RequestPaint();
@@ -321,7 +338,9 @@ void HostUi::FinishClose() {
   registered_ = false;
   window_.RemoveInputListener(this);
   SetGuestUiActive(false);
-  presenter_.RemoveUIDrawerFromUIThread(this);
+  if (!HasHud()) {
+    ReleaseDrawer();
+  }
   REXLOG_INFO("Host UI: closed");
   RequestPaint();
 }
@@ -354,6 +373,7 @@ void HostUi::SetGuestUiActive(bool active) {
     app_.ReleaseGuestInputCapture();
     rex::kernel::xam::xeXamSetHostUIActive(false);
   }
+  fm4_static_recomp::ui::TouchPad::Get().SetSuspended(active);
 }
 
 void HostUi::Leave() { Apply(NavCommand::kClose); }
@@ -794,6 +814,10 @@ void HostUi::Draw(rex::ui::UIDrawContext& context) {
     return;
   }
   if (!is_open()) {
+    DrawOverlay(context);
+    if (!HasHud()) {
+      ReleaseDrawer();
+    }
     return;
   }
   PollPad();
@@ -804,6 +828,60 @@ void HostUi::Draw(rex::ui::UIDrawContext& context) {
     }
   });
   DrawMenu(context);
+}
+
+bool HostUi::HasHud() const {
+  return overlay_source_ && !overlay_source_().empty();
+}
+
+void HostUi::HudChanged() {
+  if (HasHud() && LoadAssets()) {
+    EnsureDrawer();
+  }
+  RequestPaint();
+}
+
+void HostUi::DrawDisc(float x, float y, float radius, uint32_t color) {
+  if (!white_) return;
+  ImmediateTexture* texture = white_.get();
+  if (batches_.empty() || batches_.back().texture != texture ||
+      batches_.back().vertices.size() > 60000) {
+    batches_.push_back(Batch{.texture = texture});
+  }
+  Batch& batch = batches_.back();
+  constexpr int kSegments = 32;
+  const auto centre = uint16_t(batch.vertices.size());
+  batch.vertices.push_back({x, y, 0.5f, 0.5f, color});
+  for (int i = 0; i <= kSegments; ++i) {
+    const float a = float(i) * 6.2831853f / float(kSegments);
+    batch.vertices.push_back({x + radius * std::cos(a), y + radius * std::sin(a), 0.5f, 0.5f, color});
+  }
+  for (int i = 0; i < kSegments; ++i) {
+    batch.indices.push_back(centre);
+    batch.indices.push_back(uint16_t(centre + 1 + i));
+    batch.indices.push_back(uint16_t(centre + 2 + i));
+  }
+}
+
+void HostUi::DrawOverlay(rex::ui::UIDrawContext& context) {
+  if (!overlay_source_) return;
+  const auto discs = overlay_source_();
+  if (discs.empty() || !PrepareCanvas(context)) return;
+  drawer_.Begin(context, float(context.render_target_width()),
+                float(context.render_target_height()));
+  for (const auto& disc : discs) {
+    DrawDisc(disc.x, disc.y, disc.radius,
+             disc.pressed ? Rgba(255, 255, 255, 120) : Rgba(255, 255, 255, 45));
+    if (!disc.label.empty()) {
+      const float size = std::max(14.0f, disc.radius / canvas_.scale * 0.55f);
+      DrawText(Face::kCondensed, size, disc.label, (disc.x - canvas_.x) / canvas_.scale,
+               (disc.y - canvas_.y) / canvas_.scale + size * 0.35f, Rgba(255, 255, 255, 210),
+               0.5f);
+    }
+  }
+  Flush();
+  drawer_.End();
+  RequestPaint();
 }
 
 bool HostUi::PrepareCanvas(rex::ui::UIDrawContext& context) {
