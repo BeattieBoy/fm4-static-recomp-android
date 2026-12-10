@@ -869,13 +869,16 @@ void HostUi::DrawOverlay(rex::ui::UIDrawContext& context) {
   if (discs.empty() || !PrepareCanvas(context)) return;
   drawer_.Begin(context, float(context.render_target_width()),
                 float(context.render_target_height()));
+  const float pop = float(std::atof(rex::cvar::GetFlagByName("fm4_touch_opacity").c_str()));
+  const float op = pop > 0.0f ? std::clamp(pop, 0.2f, 1.6f) : 1.0f;
+  const uint32_t alpha_fg = uint32_t(std::clamp(int(210.0f * op), 50, 255));
   for (const auto& disc : discs) {
-    DrawDisc(disc.x, disc.y, disc.radius,
-             disc.pressed ? Rgba(255, 255, 255, 120) : Rgba(255, 255, 255, 45));
+    const uint32_t alpha_bg = uint32_t(std::clamp(int((disc.pressed ? 120.0f : 45.0f) * op), 12, 235));
+    DrawDisc(disc.x, disc.y, disc.radius, Rgba(255, 255, 255, alpha_bg));
     if (!disc.label.empty()) {
-      const float size = std::max(14.0f, disc.radius / canvas_.scale * 0.55f);
+      const float size = std::max(14.0f, disc.radius / canvas_.scale * 0.52f);
       DrawText(Face::kCondensed, size, disc.label, (disc.x - canvas_.x) / canvas_.scale,
-               (disc.y - canvas_.y) / canvas_.scale + size * 0.35f, Rgba(255, 255, 255, 210),
+               (disc.y - canvas_.y) / canvas_.scale + size * 0.35f, Rgba(255, 255, 255, alpha_fg),
                0.5f);
     }
   }

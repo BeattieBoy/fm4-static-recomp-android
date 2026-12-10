@@ -8,6 +8,8 @@
 #include <rex/ui/ui_event.h>
 #include <rex/ui/window.h>
 
+REXCVAR_DEFINE_DOUBLE(fm4_touch_scale, 1.0, "Input", "On-screen gamepad scale");
+REXCVAR_DEFINE_DOUBLE(fm4_touch_opacity, 1.0, "Input", "On-screen gamepad opacity");
 REXCVAR_DEFINE_STRING(fm4_touch_controls, "auto", "Input",
                       "On-screen Xbox touch controls: auto, on, or off");
 
@@ -95,8 +97,9 @@ const std::vector<TouchPad::Layout>& TouchPad::Controls() {
       {Control::kY, "Y", 0.83f, 0.34f, 0.075f},
       {Control::kLeftBumper, "LB", 0.07f, 0.20f, 0.075f},
       {Control::kRightBumper, "RB", 0.93f, 0.20f, 0.075f},
-      {Control::kBack, "BACK", 0.40f, 0.08f, 0.06f},
-      {Control::kStart, "START", 0.60f, 0.08f, 0.06f},
+      {Control::kBack, "BACK", 0.37f, 0.08f, 0.055f},
+      {Control::kMenu, "MENU", 0.50f, 0.08f, 0.055f},
+      {Control::kStart, "START", 0.63f, 0.08f, 0.055f},
   };
   return controls;
 }
@@ -108,6 +111,11 @@ std::unique_ptr<rex::input::InputDriver> TouchPad::CreateDriver() {
 void TouchPad::SetChangedCallback(std::function<void()> callback) {
   std::lock_guard lock(mutex_);
   changed_ = std::move(callback);
+}
+
+void TouchPad::SetMenuCallback(std::function<void()> callback) {
+  std::lock_guard lock(mutex_);
+  menu_callback_ = std::move(callback);
 }
 
 void TouchPad::SetSuspended(bool suspended) {
@@ -143,7 +151,8 @@ TouchPad::Control TouchPad::Hit(float x, float y, float width, float height) con
     const float dx = x - control_x;
     const float dy = y - control_y;
     // A generous target: a thumb lands off-centre.
-    const float reach = control.radius * height * 1.25f;
+    const float sc = float(std::clamp(REXCVAR_GET(fm4_touch_scale), 0.7, 1.4));
+    const float reach = control.radius * height * sc * 1.25f;
     const float distance = std::sqrt(dx * dx + dy * dy);
     if (distance <= reach && (best == Control::kNone || distance < best_distance)) {
       best = control.control;
@@ -167,6 +176,7 @@ void TouchPad::OnTouchEvent(rex::ui::TouchEvent& e) {
   if (width <= 0.0f || height <= 0.0f) {
     return;
   }
+  std::function<void()> menu_cb;
   {
     std::lock_guard lock(mutex_);
     width_ = width;
@@ -202,13 +212,21 @@ void TouchPad::OnTouchEvent(rex::ui::TouchEvent& e) {
         }
         break;
       }
-      case rex::ui::TouchEvent::Action::kUp:
+      case rex::ui::TouchEvent::Action::kUp: {
+        auto it = fingers_.find(e.pointer_id());
+        if (it != fingers_.end()) {
+          if (it->second.control == Control::kMenu) menu_cb = menu_callback_;
+          fingers_.erase(it);
+        }
+        break;
+      }
       case rex::ui::TouchEvent::Action::kCancel:
         fingers_.erase(e.pointer_id());
         break;
     }
   }
   Changed();
+  if (menu_cb) menu_cb();
 }
 
 void TouchPad::Changed() {
@@ -278,6 +296,7 @@ rex::input::X_INPUT_GAMEPAD TouchPad::State() const {
       case Control::kStart:
         buttons |= rex::input::X_INPUT_GAMEPAD_START;
         break;
+      case Control::kMenu:
       case Control::kNone:
         break;
     }
@@ -289,10 +308,11 @@ rex::input::X_INPUT_GAMEPAD TouchPad::State() const {
 std::vector<TouchPad::Shape> TouchPad::Shapes(float width, float height) const {
   std::vector<Shape> shapes;
   std::lock_guard lock(mutex_);
+  const float sc = float(std::clamp(REXCVAR_GET(fm4_touch_scale), 0.7, 1.4));
   for (const Layout& control : Controls()) {
     Shape shape;
     Place(control, width, height, shape.x, shape.y);
-    shape.radius = control.radius * height;
+    shape.radius = control.radius * height * sc;
     shape.label = control.label;
     for (const auto& [id, finger] : fingers_) {
       shape.pressed |= finger.control == control.control;
@@ -303,7 +323,7 @@ std::vector<TouchPad::Shape> TouchPad::Shapes(float width, float height) const {
   Shape stick;
   stick.stick = true;
   Place({Control::kStick, "", 0.16f, 0.70f, kStickTravel}, width, height, stick.x, stick.y);
-  stick.radius = kStickTravel * height;
+  stick.radius = kStickTravel * height * sc;
   stick.stick_x = stick.x;
   stick.stick_y = stick.y;
   for (const auto& [id, finger] : fingers_) {

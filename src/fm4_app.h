@@ -286,6 +286,9 @@ class Fm4App final : public rex::ReXApp {
       }
       auto& pad = fm4_static_recomp::ui::TouchPad::Get();
       window()->AddInputListener(&pad, 0);
+      pad.SetMenuCallback([this] {
+        if (window()) window()->app_context().CallInUIThreadDeferred([] { rex::ui::TriggerBind("bind_game_menu"); });
+      });
       pad.SetChangedCallback([this] {
         if (window()) {
           window()->app_context().CallInUIThreadDeferred([this] {
@@ -366,6 +369,7 @@ class Fm4App final : public rex::ReXApp {
       input_system->SetKeyboardStateFilter(nullptr);
     }
     auto& pad = fm4_static_recomp::ui::TouchPad::Get();
+    pad.SetMenuCallback(nullptr);
     pad.SetChangedCallback(nullptr);
     if (window()) {
       window()->RemoveInputListener(&pad);

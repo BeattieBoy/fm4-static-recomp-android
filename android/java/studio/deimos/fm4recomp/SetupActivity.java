@@ -1208,7 +1208,44 @@ public class SetupActivity extends Activity implements View.OnClickListener {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode != REQUEST_FOLDER || resultCode != RESULT_OK || data == null || data.getData() == null) {
+        if (resultCode != RESULT_OK || data == null || data.getData() == null) {
+            return;
+        }
+        final Uri picked = data.getData();
+        if (requestCode == LauncherTools.REQ_DRIVER_ZIP || requestCode == LauncherTools.REQ_EXPORT_LOG
+                || requestCode == LauncherTools.REQ_BACKUP_SAVES || requestCode == LauncherTools.REQ_RESTORE_SAVES) {
+            new Thread(new Runnable() {
+                @Override public void run() {
+                    String msg;
+                    try {
+                        if (requestCode == LauncherTools.REQ_DRIVER_ZIP) {
+                            String name = LauncherTools.unpackDriver(SetupActivity.this, base, picked);
+                            msg = "Driver installed: " + name;
+                        } else if (requestCode == LauncherTools.REQ_EXPORT_LOG) {
+                            LauncherTools.writeLogToUri(SetupActivity.this, base, picked);
+                            msg = "Log saved";
+                        } else if (requestCode == LauncherTools.REQ_BACKUP_SAVES) {
+                            int n = LauncherTools.backupSaves(SetupActivity.this, base, picked);
+                            msg = "Saves backed up (" + n + " files)";
+                        } else {
+                            int n = LauncherTools.restoreSaves(SetupActivity.this, base, picked);
+                            msg = "Saves restored (" + n + " files)";
+                        }
+                    } catch (final Exception err) {
+                        msg = "Failed: " + err.getMessage();
+                    }
+                    final String fmsg = msg;
+                    runOnUiThread(new Runnable() {
+                        @Override public void run() {
+                            if (requestCode == LauncherTools.REQ_DRIVER_ZIP) LauncherSettings.refreshDrivers(SetupActivity.this, base);
+                            android.widget.Toast.makeText(SetupActivity.this, fmsg, android.widget.Toast.LENGTH_LONG).show();
+                        }
+                    });
+                }
+            }).start();
+            return;
+        }
+        if (requestCode != REQUEST_FOLDER) {
             return;
         }
         final Uri tree = data.getData();

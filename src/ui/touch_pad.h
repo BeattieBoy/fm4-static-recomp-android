@@ -40,6 +40,7 @@ class TouchPad final : public rex::ui::WindowInputListener {
 
   // Called when the overlay should be drawn again (state or visibility).
   void SetChangedCallback(std::function<void()> callback);
+  void SetMenuCallback(std::function<void()> callback);
   // While the host menus are open they take the touches (as mouse clicks).
   void SetSuspended(bool suspended);
 
@@ -63,6 +64,7 @@ class TouchPad final : public rex::ui::WindowInputListener {
     kRightBumper,
     kBack,
     kStart,
+    kMenu,
   };
   struct Finger {
     Control control = Control::kNone;
@@ -90,6 +92,7 @@ class TouchPad final : public rex::ui::WindowInputListener {
   bool suspended_ = false;
   std::chrono::steady_clock::time_point last_touch_{};
   std::function<void()> changed_;
+  std::function<void()> menu_callback_;
 };
 
 }  // namespace fm4_static_recomp::ui

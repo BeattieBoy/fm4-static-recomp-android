@@ -125,6 +125,11 @@ public class Fm4Activity extends SDLActivity {
         // times out sends the game to the background, where it pauses (a
         // scripted route stalls the same way). Only while this window shows.
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (Build.VERSION.SDK_INT >= 28) {
+            WindowManager.LayoutParams lp = getWindow().getAttributes();
+            lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(lp);
+        }
         // Scripted routes started from the PC: over the lock screen, with the
         // screen on, so a device that slept between runs does not hold the
         // game behind the lock. A launch from the home screen never asks.
@@ -154,47 +159,6 @@ public class Fm4Activity extends SDLActivity {
     // The C++ runtime first, then the ReXGlue runtime, which holds SDL and
     // registers its Java natives when loaded, then the game (libmain.so),
     // whose SDL_main SDL calls.
-    @Override
-    protected SDLSurface createSDLSurface(Context context) {
-        SharedPreferences prefs = getSharedPreferences("fm4_launcher", MODE_PRIVATE);
-        String mode = prefs.getString("surface_res", "native");
-        int targetH = "720p".equals(mode) ? 720 : ("540p".equals(mode) ? 540 : ("480p".equals(mode) ? 480 : 0));
-        if (targetH <= 0) {
-            return super.createSDLSurface(context);
-        }
-        Display display = getDisplay();
-        int pw = 1920, ph = 1080;
-        if (display != null) {
-            Display.Mode m = display.getMode();
-            pw = Math.max(m.getPhysicalWidth(), m.getPhysicalHeight());
-            ph = Math.max(1, Math.min(m.getPhysicalWidth(), m.getPhysicalHeight()));
-        }
-        if (targetH >= ph) {
-            return super.createSDLSurface(context);
-        }
-        final int w = (Math.round(targetH * (float) pw / (float) ph)) & ~1;
-        final int h = targetH & ~1;
-        SDLSurface surface = new SDLSurface(context) {
-            @Override
-            public boolean onTouch(View v, MotionEvent event) {
-                int vw = v.getWidth();
-                int vh = v.getHeight();
-                if (vw > 0 && vh > 0 && (vw != w || vh != h)) {
-                    Matrix matrix = new Matrix();
-                    matrix.setScale((float) w / (float) vw, (float) h / (float) vh);
-                    MotionEvent scaled = MotionEvent.obtain(event);
-                    scaled.transform(matrix);
-                    boolean handled = super.onTouch(v, scaled);
-                    scaled.recycle();
-                    return handled;
-                }
-                return super.onTouch(v, event);
-            }
-        };
-        surface.getHolder().setFixedSize(w, h);
-        return surface;
-    }
-
     private void copyBundledShaderCache(File base) {
         File dst = new File(base, "state/cache/shaders/shareable/4D530910.fbo.vk.xpso");
         if (dst.isFile() && dst.length() > 0) return;
@@ -340,7 +304,7 @@ public class Fm4Activity extends SDLActivity {
     // and 830 against the system driver, and on the 740 against newer Turnip
     // builds). Others keep the system's.
     private static String recommendedDriver(String adreno) {
-        return adreno.startsWith("7") || adreno.startsWith("8") ? "turnip-gen8-v37" : null;
+        return adreno.startsWith("7") || "830".equals(adreno) ? "turnip-gen8-v37" : null;
     }
 
     // Copies each driver folder under the package's assets/drivers into

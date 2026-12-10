@@ -87,7 +87,7 @@ def cmd_package(a, t=None):
     res, uns = st / "res.zip", st / "unsigned.apk"
     run([t["aapt2"], "compile", "--dir", ROOT / "android/res", "-o", res])
     run([t["aapt2"], "link", "-o", uns, "-I", t["jar"], "--manifest", st / "AndroidManifest.xml", res,
-         "--min-sdk-version", str(CFG["min_sdk"]), "--target-sdk-version", str(CFG["target_sdk"]), "--version-name", "0.2.0", "--version-code", "200"])
+         "--min-sdk-version", str(CFG["min_sdk"]), "--target-sdk-version", str(CFG["target_sdk"]), "--version-name", "0.4.0", "--version-code", "400"])
     srcs = sorted((sdk / "thirdparty/sdl3/android-project/app/src/main/java").rglob("*.java")) + sorted((ROOT / "android/java").rglob("*.java"))
     run([t["javac"], "-source", "1.8", "-target", "1.8", "-nowarn", "-Xlint:-options", "-bootclasspath", t["jar"], "-classpath", t["jar"], "-encoding", "UTF-8", "-d", st / "classes", *srcs])
     cj = st / "classes.jar"
@@ -98,6 +98,10 @@ def cmd_package(a, t=None):
         apk.write(st / "dex/classes.dex", "classes.dex")
         xpso = ROOT / "config/shaders/4D530910.fbo.vk.xpso"
         if xpso.is_file(): apk.write(xpso, "assets/shaders/4D530910.fbo.vk.xpso")
+        for d in (WORK / "drivers/turnip-gen8-v37", ROOT / "android/drivers/turnip-gen8-v37"):
+            if d.is_dir():
+                for f in sorted(d.iterdir()):
+                    if f.is_file(): apk.write(f, f"assets/drivers/turnip-gen8-v37/{f.name}")
         for l in libs:
             out_l = st / "lib" / l.name; run([t["strip"], "--strip-debug", "-o", out_l, l])
             apk.write(out_l, f"lib/arm64-v8a/{l.name}")

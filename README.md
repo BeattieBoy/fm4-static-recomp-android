@@ -1,34 +1,35 @@
-# FM4 Static Recomp ? Android (arm64-v8a)
+# Forza Motorsport 4 ? Static Recompilation (Android)
 
-[![Latest release](https://img.shields.io/github/v/release/davydovdaniil4406-prog/fm4-static-recomp-android?label=release)](https://github.com/davydovdaniil4406-prog/fm4-static-recomp-android/releases/latest)
-[![Platform](https://img.shields.io/badge/platform-Android%20arm64--v8a%20%7C%20Vulkan-green)](#requirements)
-[![License](https://img.shields.io/badge/license-BSD--3--Clause-blue)](LICENSE)
+Android (`arm64-v8a`, Vulkan) port of [i2kiselev/fm4-static-recomp](https://github.com/i2kiselev/fm4-static-recomp) powered by ReXGlue / Pinyon Shift.
 
-Unofficial **Android (`arm64-v8a`)** static recompilation port of Xbox 360 *Forza Motorsport 4*, built on [i2kiselev/fm4-static-recomp](https://github.com/i2kiselev/fm4-static-recomp) with Android NDK / SDL3 / Vulkan and touch controls adapted from [arcanite24/pinyon-shift](https://github.com/arcanite24/pinyon-shift).
-
-> **Legal & Game Files:** No copyrighted Xbox 360 files or assets are included in this repository or releases. You must supply your own legal **Forza Motorsport 4 (Disc 1, 1.0)** dump (`default.xex` + game folders, ~7.5 GB).
-
-## Features (v0.2)
-
-- **Android Launcher Screen:** Configure graphics, performance, and controls before every launch without digging through config files.
-- **On-Screen Touch Gamepad:** Floating lower-left steering stick, `RT` / `LT`, `A / B / X / Y`, `LB / RB`, `START` / `BACK` (`Auto`, `Always On`, `Off`).
-- **FPS & Resolution Tuning:** `30 / 60 / 120 FPS` target, surface downscaling (`Native`, `720p`, `540p`, `480p`, `2X Super`) with proportional touch coordinate mapping, plus `Low / Balanced / High` graphics presets, `VSync`, `Async Shaders`, and `Show FPS`.
-- **Bundled Shader Cache:** Ships `4D530910.fbo.vk.xpso` to reduce first-run Vulkan pipeline stutters.
-- **External Controller Support:** Works with Xbox/Bluetooth controllers alongside touch controls.
+## Features (v0.4)
+- **Built-in Launcher (`SetupActivity`)**: Import extracted Disc 1 game files via Android SAF folder picker without needing PC/ADB.
+- **Display & Performance Controls**:
+  - FPS Limit (`30` / `60` / `120 FPS`) & VSync toggle.
+  - Aspect Ratio (`Fill Screen` edge-to-edge or `16:9 Original`).
+  - Resolution presets (`Native`, `720p`, `540p Mode`, `480p Mode`, `1440p 2X Super`) with pure native/bilinear output (FSR removed).
+  - Graphics Quality (`Balanced`, `Low`, `High`), `Show FPS Counter`, and `Async Shaders` (off by default to prevent missing HUD text).
+- **GPU Driver Manager**:
+  - `Auto` selects **System Driver** on Adreno 825 (Snapdragon 8s Gen 4) and bundled **Turnip Gen8 V37** on Adreno 7xx / 830.
+  - `Import GPU Driver (.zip)` installs custom AdrenoTools drivers directly from Downloads.
+- **Touch Controls & Host Menu**:
+  - On-screen `MENU` button opens the Host Settings overlay in-game.
+  - Configurable Touch visibility (`Auto` / `Always On` / `Off`), button scale (`0.8x` / `1.0x` / `1.2x`), and opacity (`50%` / `100%` / `140%`).
+- **Diagnostics & Saves**:
+  - `Save Crash Log to Downloads` (`fm4_static_recomp.log`) for bug reports.
+  - `Backup Saves (.zip)` & `Restore Saves (.zip)`.
 
 ## Requirements
+- Android 13+ (`arm64-v8a`) device with Vulkan support (tested on Snapdragon 8s Gen 4 / Adreno 825).
+- Your own legal, extracted **Forza Motorsport 4 Disc 1 (1.0)** dump containing `default.xex` and `media/` (no ISO or GOD containers; Disc 2 content is separate).
 
-- Android device with **ARMv8.2-A** 64-bit CPU (`atomics` + `asimdrdm`) and **Vulkan**.
-- Tested on **OPPO K13 Turbo Pro** (Snapdragon 8s Gen 4 / Adreno 825, stock Vulkan driver, Android 16).
-- **Disc 1 (`1.0` code image)** dump (`~7.5 GB` free space). Prebuilt APK releases are compiled against the Disc 1 `1.0` code image (`rev1` dumps require rebuilding from source).
+## Setup
+1. Install the latest `fm4-static-recomp.apk` from [Releases](../../releases).
+2. Open the app and tap **Choose game folder** to select your extracted Disc 1 folder.
+3. Adjust graphics, aspect ratio, or GPU driver (`Auto` recommended), then tap **Play**.
+4. If the game crashes on your device, reopen the launcher and tap **Save Crash Log to Downloads**, then attach the log to an issue.
 
-## Quick Install (APK)
-
-1. Download the latest APK from [Releases](https://github.com/davydovdaniil4406-prog/fm4-static-recomp-android/releases).
-2. Copy your extracted FM4 **Disc 1** folder (containing `default.xex`) to the phone (e.g. `Download/FM4_Disc1`).
-3. Open **FM4 Recomp**, tap **Choose folder...**, and select `FM4_Disc1` (the launcher copies the files into `Android/data/studio.deimos.fm4recomp/files/game/base/`).
-4. Adjust FPS, Resolution, Graphics Quality, and Touch Controls, then tap **Play**.
-
-## Build from Source (Windows -> Android arm64-v8a)
-
-See [ANDROID.md](ANDROID.md) for full NDK/SDK/ShiftGlue setup steps.
+## Credits
+- Upstream recompilation: [i2kiselev/fm4-static-recomp](https://github.com/i2kiselev/fm4-static-recomp)
+- Android / ShiftGlue runtime & Turnip driver notes: [arcanite24/pinyon-shift](https://github.com/arcanite24/pinyon-shift)
+- Bundled Turnip Gen8 V37 (`Mesa Turnip`): [StevenMXZ/Adreno-Tools-Drivers](https://github.com/StevenMXZ/Adreno-Tools-Drivers)
