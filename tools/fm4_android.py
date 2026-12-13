@@ -87,7 +87,7 @@ def cmd_package(a, t=None):
     res, uns = st / "res.zip", st / "unsigned.apk"
     run([t["aapt2"], "compile", "--dir", ROOT / "android/res", "-o", res])
     run([t["aapt2"], "link", "-o", uns, "-I", t["jar"], "--manifest", st / "AndroidManifest.xml", res,
-         "--min-sdk-version", str(CFG["min_sdk"]), "--target-sdk-version", str(CFG["target_sdk"]), "--version-name", "0.4.0", "--version-code", "400"])
+         "--min-sdk-version", str(CFG["min_sdk"]), "--target-sdk-version", str(CFG["target_sdk"]), "--version-name", "0.5.0", "--version-code", "500"])
     srcs = sorted((sdk / "thirdparty/sdl3/android-project/app/src/main/java").rglob("*.java")) + sorted((ROOT / "android/java").rglob("*.java"))
     run([t["javac"], "-source", "1.8", "-target", "1.8", "-nowarn", "-Xlint:-options", "-bootclasspath", t["jar"], "-classpath", t["jar"], "-encoding", "UTF-8", "-d", st / "classes", *srcs])
     cj = st / "classes.jar"

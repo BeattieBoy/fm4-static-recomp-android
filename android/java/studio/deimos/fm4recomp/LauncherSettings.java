@@ -37,7 +37,7 @@ final class LauncherSettings {
         "--fm4_full_rate_mirror=", "--fm4_full_rate_bloom=", "--fm4_crowds_every_race=",
         "--present_effect=", "--fm4_touch_controls=", "--fm4_touch_scale=", "--fm4_touch_opacity=",
         "--fm4_show_fps=", "--vulkan_present_mode=", "--async_shader_compilation=",
-        "--fh1_async_specialized_passes=", "--android_gpu_driver="
+        "--fh1_async_specialized_passes=", "--android_gpu_driver=", "--fm4_steer_sens=", "--fm4_disc2_packages="
     };
     private static int dp(Context c, float v) {
         return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
@@ -119,6 +119,7 @@ final class LauncherSettings {
     static void attach(final Activity act, LinearLayout col, final File base) {
         final SharedPreferences prefs = act.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         label(act, col, "Performance & Display", 18, ACCENT, true).setPadding(0, dp(act, 20), 0, 0);
+        label(act, col, LauncherTools.gpuSummary(), 13, 0xFF81C784, false).setPadding(0, dp(act, 4), 0, dp(act, 4));
         addSpinner(act, col, base, "FPS Limit",
                 new String[] {"30 FPS (Stable / Battery)", "60 FPS (Smooth)", "120 FPS (Max)"}, "fps_idx", 1);
         addSpinner(act, col, base, "Aspect Ratio",
@@ -146,10 +147,24 @@ final class LauncherSettings {
                 new String[] {"Compact (0.8x)", "Normal (1.0x)", "Large (1.2x)"}, "tsize_idx", 1);
         addSpinner(act, col, base, "Touch Opacity",
                 new String[] {"Low (50%)", "Medium (100%)", "High (140%)"}, "topac_idx", 1);
+        addSpinner(act, col, base, "Touch Steering Sensitivity",
+                new String[] {"Smooth (0.75x)", "Normal (1.0x)", "Responsive (1.35x)", "Sharp (1.7x)"}, "steer_idx", 1);
         addCheck(act, col, base, "Show FPS Counter", "show_fps", false);
         addCheck(act, col, base, "VSync (Prevent Tearing)", "vsync", true);
         addCheck(act, col, base, "Async Shaders (Experimental, may hide UI text)", "async_shaders_v3", false);
         label(act, col, "Tools, Drivers & Saves", 18, ACCENT, true).setPadding(0, dp(act, 20), 0, 0);
+        String d2Lbl = LauncherTools.disc2DirIfPresent(base) != null ? "Import Disc 2 Content (Ready - Reimport)..." : "Import Disc 2 Content (Folder)...";
+        addBtn(act, col, d2Lbl, new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                act.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), LauncherTools.REQ_DISC2_FOLDER);
+            }
+        });
+        addBtn(act, col, "Clear Shader Cache", new View.OnClickListener() {
+            @Override public void onClick(View v) {
+                int n = LauncherTools.clearShaderCache(base);
+                android.widget.Toast.makeText(act, "Cleared shader cache (" + n + " files)", android.widget.Toast.LENGTH_LONG).show();
+            }
+        });
         addBtn(act, col, "Import GPU Driver (.zip)...", new View.OnClickListener() {
             @Override public void onClick(View v) {
                 act.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -185,6 +200,7 @@ final class LauncherSettings {
         int touchIdx = prefs.getInt("touch_idx", 0);
         int tsizeIdx = prefs.getInt("tsize_idx", 1);
         int topacIdx = prefs.getInt("topac_idx", 1);
+        int steerIdx = prefs.getInt("steer_idx", 1);
         boolean showFps = prefs.getBoolean("show_fps", false);
         boolean vsync = prefs.getBoolean("vsync", true);
         boolean asyncSh = prefs.getBoolean("async_shaders_v3", false);
@@ -221,7 +237,7 @@ final class LauncherSettings {
         out.add("--fm4_race_msaa=" + (lowMode ? "off" : "2x"));
         out.add("--fm4_showroom_msaa=" + (lowMode ? "off" : (highMode ? "4x" : "2x")));
         out.add("--fh1_msaa_single_sample=" + ultraLow);
-        out.add("--swap_post_effect=" + (lowMode ? "none" : "fxaa"));
+        out.add("--swap_post_effect=none");
         out.add("--fm4_reflection_updates=" + (highMode ? "every_race" : "console"));
         out.add("--fm4_road_detail_blur=" + (!lowMode));
         out.add("--fm4_depth_of_field=" + (!lowMode));
@@ -239,6 +255,9 @@ final class LauncherSettings {
         out.add("--async_shader_compilation=" + asyncSh);
         out.add("--fh1_async_specialized_passes=" + asyncSh);
         out.add("--android_gpu_driver=" + (drv != null && !drv.isEmpty() ? drv : "auto"));
+        out.add("--fm4_steer_sens=" + (steerIdx == 0 ? "0.75" : (steerIdx == 2 ? "1.35" : (steerIdx == 3 ? "1.7" : "1.0"))));
+        File d2 = LauncherTools.disc2DirIfPresent(base);
+        if (d2 != null) out.add("--fm4_disc2_packages=" + d2.getAbsolutePath());
 
         try (BufferedWriter bw = new BufferedWriter(new OutputStreamWriter(
                 new FileOutputStream(argsFile), StandardCharsets.UTF_8))) {

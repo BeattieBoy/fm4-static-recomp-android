@@ -10,6 +10,7 @@
 
 REXCVAR_DEFINE_DOUBLE(fm4_touch_scale, 1.0, "Input", "On-screen gamepad scale");
 REXCVAR_DEFINE_DOUBLE(fm4_touch_opacity, 1.0, "Input", "On-screen gamepad opacity");
+REXCVAR_DEFINE_DOUBLE(fm4_steer_sens, 1.0, "Input", "On-screen steering sensitivity");
 REXCVAR_DEFINE_STRING(fm4_touch_controls, "auto", "Input",
                       "On-screen Xbox touch controls: auto, on, or off");
 
@@ -260,8 +261,9 @@ rex::input::X_INPUT_GAMEPAD TouchPad::State() const {
     switch (finger.control) {
       case Control::kStick: {
         const float travel = std::max(1.0f, kStickTravel * height_);
-        const float x = std::clamp((finger.x - finger.origin_x) / travel, -1.0f, 1.0f);
-        const float y = std::clamp((finger.y - finger.origin_y) / travel, -1.0f, 1.0f);
+        const float sens = float(std::clamp(REXCVAR_GET(fm4_steer_sens), 0.5, 2.0));
+        const float x = std::clamp(((finger.x - finger.origin_x) / travel) * sens, -1.0f, 1.0f);
+        const float y = std::clamp(((finger.y - finger.origin_y) / travel) * sens, -1.0f, 1.0f);
         pad.thumb_lx = int16_t(x * 32767.0f);
         pad.thumb_ly = int16_t(-y * 32767.0f);
         break;

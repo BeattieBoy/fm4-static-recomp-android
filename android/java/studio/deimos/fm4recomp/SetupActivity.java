@@ -1213,7 +1213,8 @@ public class SetupActivity extends Activity implements View.OnClickListener {
         }
         final Uri picked = data.getData();
         if (requestCode == LauncherTools.REQ_DRIVER_ZIP || requestCode == LauncherTools.REQ_EXPORT_LOG
-                || requestCode == LauncherTools.REQ_BACKUP_SAVES || requestCode == LauncherTools.REQ_RESTORE_SAVES) {
+                || requestCode == LauncherTools.REQ_BACKUP_SAVES || requestCode == LauncherTools.REQ_RESTORE_SAVES || requestCode == LauncherTools.REQ_DISC2_FOLDER) {
+            if (requestCode == LauncherTools.REQ_DISC2_FOLDER) android.widget.Toast.makeText(this, "Importing Disc 2 packages...", android.widget.Toast.LENGTH_LONG).show();
             new Thread(new Runnable() {
                 @Override public void run() {
                     String msg;
@@ -1227,6 +1228,9 @@ public class SetupActivity extends Activity implements View.OnClickListener {
                         } else if (requestCode == LauncherTools.REQ_BACKUP_SAVES) {
                             int n = LauncherTools.backupSaves(SetupActivity.this, base, picked);
                             msg = "Saves backed up (" + n + " files)";
+                        } else if (requestCode == LauncherTools.REQ_DISC2_FOLDER) {
+                            int n = LauncherTools.importDisc2Tree(SetupActivity.this, base, picked);
+                            msg = "Disc 2 imported (" + n + " packages). Installs on Play.";
                         } else {
                             int n = LauncherTools.restoreSaves(SetupActivity.this, base, picked);
                             msg = "Saves restored (" + n + " files)";
@@ -1238,6 +1242,7 @@ public class SetupActivity extends Activity implements View.OnClickListener {
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
                             if (requestCode == LauncherTools.REQ_DRIVER_ZIP) LauncherSettings.refreshDrivers(SetupActivity.this, base);
+                            if (requestCode == LauncherTools.REQ_DISC2_FOLDER) LauncherSettings.sync(SetupActivity.this, base);
                             android.widget.Toast.makeText(SetupActivity.this, fmsg, android.widget.Toast.LENGTH_LONG).show();
                         }
                     });
@@ -1284,14 +1289,15 @@ public class SetupActivity extends Activity implements View.OnClickListener {
         String root = DocumentsContract.getTreeDocumentId(tree);
         List<Entry> files = new ArrayList<>();
         list(tree, root, "", files);
-        boolean game = false;
+        boolean game = false, hasMedia = false;
         long total = 0;
         for (Entry entry : files) {
-            game |= entry.path.equals("default.xex");
+            game |= entry.path.equalsIgnoreCase("default.xex");
+            hasMedia |= entry.path.toLowerCase(java.util.Locale.ROOT).startsWith("media/");
             total += entry.size;
         }
-        if (!game) {
-            throw new IOException("that folder holds no default.xex; choose the extracted game folder itself");
+        if (!game || !hasMedia) {
+            throw new IOException("folder must contain extracted Disc 1 (default.xex + media/), not ISO/GOD or Disc 2");
         }
         if (total > base.getUsableSpace() - (256L << 20)) {
             throw new IOException("not enough free space: " + size(total) + " needed");

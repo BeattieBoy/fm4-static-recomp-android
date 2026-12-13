@@ -8,11 +8,13 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.widget.Toast;
 import java.io.*;
 import java.util.*;
+import java.util.regex.*;
 import java.util.zip.*;
 
 final class LauncherTools {
@@ -20,6 +22,7 @@ final class LauncherTools {
     static final int REQ_BACKUP_SAVES = 0x5057;
     static final int REQ_RESTORE_SAVES = 0x5058;
     static final int REQ_EXPORT_LOG = 0x5059;
+    static final int REQ_DISC2_FOLDER = 0x505A;
 
     static List<String> installedDrivers(File base) {
         List<String> out = new ArrayList<>();
@@ -113,6 +116,100 @@ final class LauncherTools {
             }
         }
         return count;
+    }
+
+    static String gpuSummary() {
+        String adreno = null;
+        try (BufferedReader br = new BufferedReader(new FileReader("/sys/class/kgsl/kgsl-3d0/gpu_model"))) {
+            String ln = br.readLine();
+            Matcher m = ln != null ? Pattern.compile("Adreno(\\d{3})").matcher(ln) : null;
+            if (m != null && m.find()) adreno = m.group(1);
+        } catch (IOException ignored) {}
+        if (adreno == null && Build.VERSION.SDK_INT >= 31) {
+            switch (Build.SOC_MODEL) {
+                case "SM8450": case "SM8475": adreno = "730"; break;
+                case "SM8550": case "QCS8550": adreno = "740"; break;
+                case "SM8635": adreno = "735"; break;
+                case "SM8650": adreno = "750"; break;
+                case "SM7475": adreno = "725"; break;
+                case "SM7550": adreno = "720"; break;
+                case "SM7675": adreno = "732"; break;
+                case "SM8735": adreno = "825"; break;
+                case "SM8750": adreno = "830"; break;
+                default: break;
+            }
+        }
+        if (adreno == null) return "GPU: Non-Adreno / Unknown | Auto -> System Driver";
+        boolean turnip = adreno.startsWith("7") || "830".equals(adreno);
+        return "GPU: Adreno " + adreno + " | Auto -> " + (turnip ? "Turnip Gen8 V37" : "System Driver");
+    }
+
+    static int clearShaderCache(File base) {
+        File cache = new File(base, "state/cache");
+        int n = countFiles(cache);
+        deleteTree(cache);
+        cache.mkdirs();
+        return n;
+    }
+
+    private static int countFiles(File f) {
+        if (!f.exists()) return 0;
+        if (f.isFile()) return 1;
+        int n = 0; File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) n += countFiles(k);
+        return n;
+    }
+
+    static File disc2DirIfPresent(File base) {
+        File dir = new File(base, "game/disc2");
+        for (int i = 1; i <= 4; i++) {
+            File f = new File(dir, "4d5309100000000" + i);
+            if (f.isFile() && f.length() > 0) return dir;
+        }
+        return null;
+    }
+
+    static int importDisc2Tree(Context c, File base, Uri tree) throws IOException {
+        Map<String, Uri> found = new LinkedHashMap<>();
+        collectDisc2(c, tree, DocumentsContract.getTreeDocumentId(tree), found);
+        if (found.isEmpty()) throw new IOException("No Disc 2 packages (4d53091000000001..4) found");
+        File dir = new File(base, "game/disc2");
+        dir.mkdirs();
+        int copied = 0;
+        for (Map.Entry<String, Uri> e : found.entrySet()) {
+            File dst = new File(dir, e.getKey()), part = new File(dst.getPath() + ".part");
+            try (InputStream in = c.getContentResolver().openInputStream(e.getValue());
+                 OutputStream out = new FileOutputStream(part)) {
+                if (in == null) throw new IOException("Cannot read " + e.getKey());
+                copy(in, out);
+            }
+            if (dst.exists()) dst.delete();
+            if (!part.renameTo(dst)) throw new IOException("Rename failed: " + e.getKey());
+            copied++;
+        }
+        return copied;
+    }
+
+    private static void collectDisc2(Context c, Uri tree, String docId, Map<String, Uri> out) throws IOException {
+        Uri ch = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
+        try (Cursor cur = c.getContentResolver().query(ch, new String[] {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE}, null, null, null)) {
+            if (cur == null) return;
+            while (cur.moveToNext()) {
+                String id = cur.getString(0), name = cur.getString(1), mime = cur.getString(2);
+                if (name == null) continue;
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) collectDisc2(c, tree, id, out);
+                else {
+                    String lo = name.toLowerCase(Locale.ROOT);
+                    if (lo.equals("4d53091000000001") || lo.equals("4d53091000000002")
+                            || lo.equals("4d53091000000003") || lo.equals("4d53091000000004")) {
+                        out.put(lo, DocumentsContract.buildDocumentUriUsingTree(tree, id));
+                    }
+                }
+            }
+        }
     }
 
     private static void zipDir(File root, File cur, ZipOutputStream zos, int[] count) throws IOException {
