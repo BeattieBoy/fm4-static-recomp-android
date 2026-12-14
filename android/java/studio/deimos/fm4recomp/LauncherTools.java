@@ -5,12 +5,15 @@ import android.content.ContentValues;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.StateListDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Environment;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
+import android.util.TypedValue;
 import android.widget.Toast;
 import java.io.*;
 import java.util.*;
@@ -23,6 +26,28 @@ final class LauncherTools {
     static final int REQ_RESTORE_SAVES = 0x5058;
     static final int REQ_EXPORT_LOG = 0x5059;
     static final int REQ_DISC2_FOLDER = 0x505A;
+    static final int REQ_DLC_FOLDER = 0x505B;
+
+    static int dp(Context c, float v) {
+        return Math.round(TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v,
+                c.getResources().getDisplayMetrics()));
+    }
+
+    static GradientDrawable cardBg(int color, float radiusDp, Context c) {
+        GradientDrawable gd = new GradientDrawable();
+        gd.setColor(color);
+        gd.setCornerRadius(dp(c, radiusDp));
+        return gd;
+    }
+
+    static StateListDrawable roundedBg(int normalColor, int pressedColor, float radiusDp, Context c) {
+        StateListDrawable sld = new StateListDrawable();
+        sld.addState(new int[] {android.R.attr.state_pressed}, cardBg(pressedColor, radiusDp, c));
+        sld.addState(new int[] {android.R.attr.state_focused}, cardBg(pressedColor, radiusDp, c));
+        sld.addState(new int[] {-android.R.attr.state_enabled}, cardBg(0xFF282C33, radiusDp, c));
+        sld.addState(new int[0], cardBg(normalColor, radiusDp, c));
+        return sld;
+    }
 
     static List<String> installedDrivers(File base) {
         List<String> out = new ArrayList<>();
@@ -61,6 +86,7 @@ final class LauncherTools {
         if (!staging.renameTo(folder)) throw new IOException("Rename failed");
         return name;
     }
+
     static void exportLog(Activity act, File base) {
         File log = new File(base, "state/logs/fm4_static_recomp.log");
         if (!log.isFile() || log.length() == 0) {
@@ -139,9 +165,9 @@ final class LauncherTools {
                 default: break;
             }
         }
-        if (adreno == null) return "GPU: Non-Adreno / Unknown | Auto -> System Driver";
+        if (adreno == null) return "GPU: Non-Adreno | Auto -> System Driver";
         boolean turnip = adreno.startsWith("7") || "830".equals(adreno);
-        return "GPU: Adreno " + adreno + " | Auto -> " + (turnip ? "Turnip Gen8 V37" : "System Driver");
+        return "Adreno " + adreno + " | Auto: " + (turnip ? "Turnip Gen8" : "System Driver");
     }
 
     static int clearShaderCache(File base) {
@@ -152,14 +178,6 @@ final class LauncherTools {
         return n;
     }
 
-    private static int countFiles(File f) {
-        if (!f.exists()) return 0;
-        if (f.isFile()) return 1;
-        int n = 0; File[] kids = f.listFiles();
-        if (kids != null) for (File k : kids) n += countFiles(k);
-        return n;
-    }
-
     static File disc2DirIfPresent(File base) {
         File dir = new File(base, "game/disc2");
         for (int i = 1; i <= 4; i++) {
@@ -167,6 +185,36 @@ final class LauncherTools {
             if (f.isFile() && f.length() > 0) return dir;
         }
         return null;
+    }
+
+    static int countDisc2Packages(File base) {
+        File dir = new File(base, "game/disc2");
+        int n = 0;
+        for (int i = 1; i <= 4; i++) {
+            File f = new File(dir, "4d5309100000000" + i);
+            if (f.isFile() && f.length() > 0) n++;
+        }
+        return n;
+    }
+
+    static File dlcDirIfPresent(File base) {
+        File dir = new File(base, "game/dlc");
+        return countDlcPackages(base) > 0 ? dir : null;
+    }
+
+    static int countDlcPackages(File base) {
+        return countRegularPackages(new File(base, "game/dlc"));
+    }
+
+    private static int countRegularPackages(File f) {
+        if (!f.exists()) return 0;
+        if (f.isFile()) {
+            String n = f.getName();
+            return (!n.startsWith(".") && !n.endsWith(".part") && f.length() > 0) ? 1 : 0;
+        }
+        int n = 0; File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) n += countRegularPackages(k);
+        return n;
     }
 
     static int importDisc2Tree(Context c, File base, Uri tree) throws IOException {
@@ -190,6 +238,60 @@ final class LauncherTools {
         return copied;
     }
 
+    private static final class DlcItem {
+        final Uri uri; final String rel; final long size;
+        DlcItem(Uri uri, String rel, long size) { this.uri = uri; this.rel = rel; this.size = size; }
+    }
+
+    static int importDlcTree(Context c, File base, Uri tree) throws IOException {
+        List<DlcItem> items = new ArrayList<>();
+        collectDlc(c, tree, DocumentsContract.getTreeDocumentId(tree), "", items);
+        if (items.isEmpty()) throw new IOException("No DLC package files found in selected folder");
+        File root = new File(base, "game/dlc");
+        String rootCanon = root.getCanonicalPath() + File.separator;
+        int total = 0;
+        for (DlcItem it : items) {
+            File dst = new File(root, it.rel);
+            if (!dst.getCanonicalPath().startsWith(rootCanon)) continue;
+            if (dst.isFile() && it.size > 0 && dst.length() == it.size) { total++; continue; }
+            dst.getParentFile().mkdirs();
+            File part = new File(dst.getPath() + ".part");
+            try (InputStream in = c.getContentResolver().openInputStream(it.uri);
+                 OutputStream out = new FileOutputStream(part)) {
+                if (in == null) throw new IOException("Cannot read " + it.rel);
+                copy(in, out);
+            }
+            if (dst.exists()) dst.delete();
+            if (!part.renameTo(dst)) throw new IOException("Rename failed: " + it.rel);
+            total++;
+        }
+        return total;
+    }
+
+    private static void collectDlc(Context c, Uri tree, String docId, String prefix, List<DlcItem> out) throws IOException {
+        Uri ch = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
+        try (Cursor cur = c.getContentResolver().query(ch, new String[] {
+                DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE}, null, null, null)) {
+            if (cur == null) return;
+            while (cur.moveToNext()) {
+                String id = cur.getString(0), name = cur.getString(1), mime = cur.getString(2);
+                long sz = cur.getLong(3);
+                if (name == null || name.isEmpty() || name.startsWith(".") || name.contains("/")) continue;
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    collectDlc(c, tree, id, prefix + name + "/", out);
+                } else {
+                    String lo = name.toLowerCase(Locale.ROOT);
+                    if (lo.endsWith(".part") || lo.endsWith(".txt") || lo.endsWith(".nfo")
+                            || lo.endsWith(".md") || lo.endsWith(".url") || lo.equals("thumbs.db")) continue;
+                    out.add(new DlcItem(DocumentsContract.buildDocumentUriUsingTree(tree, id), prefix + name, sz));
+                }
+            }
+        }
+    }
+
     private static void collectDisc2(Context c, Uri tree, String docId, Map<String, Uri> out) throws IOException {
         Uri ch = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
         try (Cursor cur = c.getContentResolver().query(ch, new String[] {
@@ -210,6 +312,68 @@ final class LauncherTools {
                 }
             }
         }
+    }
+
+    static String verifyGameFiles(File base) {
+        StringBuilder sb = new StringBuilder();
+        File inc = new File(base, "game/.copy-incomplete");
+        File gbase = new File(base, "game/base");
+        File xex = new File(gbase, "default.xex");
+        File xmedia = new File(gbase, "XMediaFacade_default.xex");
+        File speech = new File(gbase, "SpeechFacade_default.xex");
+        File media = new File(gbase, "media");
+        int[] stats = {0, 0};
+        long[] bytes = {0};
+        scanDir(gbase, stats, bytes);
+        int mediaFiles = countFiles(media);
+        int d2 = countDisc2Packages(base);
+        int dlc = countDlcPackages(base);
+        boolean xpso = new File(base, "state/cache/shaders/shareable/4D530910.fbo.vk.xpso").isFile();
+
+        boolean ok = !inc.exists() && xex.isFile() && xex.length() > (1L << 20) && mediaFiles > 50 && stats[1] == 0;
+        sb.append("Overall Status: ").append(ok ? "HEALTHY (Ready to Play)" : "ISSUES DETECTED").append("\n\n");
+        sb.append(inc.exists() ? "[FAIL] Copy incomplete marker present\n" : "[OK] No incomplete copy marker\n");
+        sb.append(xex.isFile() && xex.length() > (1L << 20)
+                ? String.format(Locale.ROOT, "[OK] default.xex (%.1f MB)\n", xex.length() / 1048576.0)
+                : "[FAIL] default.xex missing or corrupted\n");
+        sb.append(xmedia.isFile() ? "[OK] XMediaFacade_default.xex\n" : "[WARN] XMediaFacade_default.xex missing\n");
+        sb.append(speech.isFile() ? "[OK] SpeechFacade_default.xex\n" : "[WARN] SpeechFacade_default.xex missing\n");
+        sb.append(mediaFiles > 50
+                ? "[OK] media/ folder (" + mediaFiles + " files)\n"
+                : "[FAIL] media/ folder incomplete (" + mediaFiles + " files)\n");
+        sb.append(stats[1] == 0
+                ? "[OK] No leftover .part temp files\n"
+                : "[WARN] Leftover .part files: " + stats[1] + "\n");
+        sb.append(String.format(Locale.ROOT, "\nDisc 1 Total: %d files (%.2f GB)\n", stats[0], bytes[0] / 1073741824.0));
+        sb.append("Disc 2 Packages: ").append(d2).append(" / 4\n");
+        sb.append("DLC / Packs: ").append(dlc).append(" file(s)\n");
+        sb.append("Bundled Shader Cache: ").append(xpso ? "Present" : "Will extract on Play").append("\n");
+        return sb.toString();
+    }
+
+    static void resetSettings(Context c, File base) {
+        c.getSharedPreferences("fm4_launcher", Context.MODE_PRIVATE).edit().clear().commit();
+        LauncherSettings.sync(c, base);
+    }
+
+    private static void scanDir(File f, int[] stats, long[] bytes) {
+        if (!f.exists()) return;
+        if (f.isFile()) {
+            stats[0]++;
+            bytes[0] += f.length();
+            if (f.getName().endsWith(".part")) stats[1]++;
+            return;
+        }
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) scanDir(k, stats, bytes);
+    }
+
+    private static int countFiles(File f) {
+        if (!f.exists()) return 0;
+        if (f.isFile()) return 1;
+        int n = 0; File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) n += countFiles(k);
+        return n;
     }
 
     private static void zipDir(File root, File cur, ZipOutputStream zos, int[] count) throws IOException {

@@ -2,6 +2,9 @@
 
 #include <algorithm>
 #include <cmath>
+#ifdef __ANDROID__
+#include <jni.h>
+#endif
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -11,6 +14,10 @@
 REXCVAR_DEFINE_DOUBLE(fm4_touch_scale, 1.0, "Input", "On-screen gamepad scale");
 REXCVAR_DEFINE_DOUBLE(fm4_touch_opacity, 1.0, "Input", "On-screen gamepad opacity");
 REXCVAR_DEFINE_DOUBLE(fm4_steer_sens, 1.0, "Input", "On-screen steering sensitivity");
+REXCVAR_DEFINE_BOOL(fm4_gyro_steer, false, "Input", "Enable gyroscope tilt steering");
+REXCVAR_DEFINE_DOUBLE(fm4_gyro_sens, 1.0, "Input", "Gyroscope steering sensitivity");
+REXCVAR_DEFINE_STRING(fm4_touch_layout, "standard", "Input",
+                      "On-screen touch layout: standard or manual");
 REXCVAR_DEFINE_STRING(fm4_touch_controls, "auto", "Input",
                       "On-screen Xbox touch controls: auto, on, or off");
 
@@ -21,10 +28,8 @@ using rex::input::DeviceId;
 using rex::X_RESULT;
 using rex::X_STATUS;
 
-constexpr DeviceId kTouchDevice = static_cast<DeviceId>(0x54434850);  // TCHP
-// Hidden this long after the last touch: a controller player never sees it.
+constexpr DeviceId kTouchDevice = static_cast<DeviceId>(0x54434850);
 constexpr auto kVisibleAfterTouch = std::chrono::seconds(20);
-// The stick's travel, as a fraction of the window height.
 constexpr float kStickTravel = 0.11f;
 
 class TouchPadDriver final : public rex::input::InputDriver {
@@ -39,9 +44,7 @@ class TouchPadDriver final : public rex::input::InputDriver {
     out.push_back(std::move(info));
   }
   X_RESULT GetDeviceState(DeviceId id, rex::input::X_INPUT_STATE* out) override {
-    if (id != kTouchDevice) {
-      return X_ERROR_DEVICE_NOT_CONNECTED;
-    }
+    if (id != kTouchDevice) return X_ERROR_DEVICE_NOT_CONNECTED;
     if (out) {
       *out = {};
       out->gamepad = pad_.State();
@@ -51,9 +54,7 @@ class TouchPadDriver final : public rex::input::InputDriver {
   }
   X_RESULT GetDeviceCapabilities(DeviceId id, uint32_t,
                                  rex::input::X_INPUT_CAPABILITIES* out) override {
-    if (id != kTouchDevice) {
-      return X_ERROR_DEVICE_NOT_CONNECTED;
-    }
+    if (id != kTouchDevice) return X_ERROR_DEVICE_NOT_CONNECTED;
     if (out) {
       *out = {};
       out->type = 1;
@@ -86,10 +87,7 @@ TouchPad& TouchPad::Get() {
 }
 
 const std::vector<TouchPad::Layout>& TouchPad::Controls() {
-  // Thumb reach on a landscape phone or handheld: throttle under the right
-  // thumb with brake beside it, the face buttons above, the stick anywhere
-  // in the lower left (its centre is where the finger lands).
-  static const std::vector<Layout> controls = {
+  static const std::vector<Layout> standard_controls = {
       {Control::kThrottle, "RT", 0.905f, 0.78f, 0.13f},
       {Control::kBrake, "LT", 0.745f, 0.84f, 0.10f},
       {Control::kA, "A", 0.83f, 0.52f, 0.075f},
@@ -102,7 +100,20 @@ const std::vector<TouchPad::Layout>& TouchPad::Controls() {
       {Control::kMenu, "MENU", 0.50f, 0.08f, 0.055f},
       {Control::kStart, "START", 0.63f, 0.08f, 0.055f},
   };
-  return controls;
+  static const std::vector<Layout> manual_controls = {
+      {Control::kThrottle, "GAS", 0.915f, 0.80f, 0.125f},
+      {Control::kBrake, "BRK", 0.765f, 0.84f, 0.105f},
+      {Control::kB, "UP+", 0.925f, 0.50f, 0.090f},
+      {Control::kX, "DN-", 0.790f, 0.56f, 0.085f},
+      {Control::kA, "HB", 0.640f, 0.86f, 0.075f},
+      {Control::kY, "REW", 0.860f, 0.31f, 0.068f},
+      {Control::kLeftBumper, "CLU", 0.075f, 0.22f, 0.080f},
+      {Control::kRightBumper, "CAM", 0.930f, 0.20f, 0.068f},
+      {Control::kBack, "BACK", 0.37f, 0.08f, 0.055f},
+      {Control::kMenu, "MENU", 0.50f, 0.08f, 0.055f},
+      {Control::kStart, "START", 0.63f, 0.08f, 0.055f},
+  };
+  return REXCVAR_GET(fm4_touch_layout) == "manual" ? manual_controls : standard_controls;
 }
 
 std::unique_ptr<rex::input::InputDriver> TouchPad::CreateDriver() {
@@ -122,21 +133,19 @@ void TouchPad::SetMenuCallback(std::function<void()> callback) {
 void TouchPad::SetSuspended(bool suspended) {
   {
     std::lock_guard lock(mutex_);
-    if (suspended_ == suspended) {
-      return;
-    }
+    if (suspended_ == suspended) return;
     suspended_ = suspended;
-    if (suspended) {
-      fingers_.clear();  // the menus take over; nothing stays held
-    }
+    if (suspended) fingers_.clear();
   }
   Changed();
 }
 
-void TouchPad::Place(const Layout& control, float width, float height, float& x,
-                     float& y) const {
-  // The layout's fractions span the safe area, so no control sits under a
-  // camera cutout or a rounded corner.
+void TouchPad::SetGyroSteer(float axis) {
+  std::lock_guard lock(mutex_);
+  gyro_steer_ = std::clamp(axis, -1.0f, 1.0f);
+}
+
+void TouchPad::Place(const Layout& control, float width, float height, float& x, float& y) const {
   const float safe_width = std::max(1.0f, width - safe_left_ - safe_right_);
   const float safe_height = std::max(1.0f, height - safe_top_ - safe_bottom_);
   x = safe_left_ + control.x * safe_width;
@@ -146,13 +155,12 @@ void TouchPad::Place(const Layout& control, float width, float height, float& x,
 TouchPad::Control TouchPad::Hit(float x, float y, float width, float height) const {
   Control best = Control::kNone;
   float best_distance = 0.0f;
+  const float sc = float(std::clamp(REXCVAR_GET(fm4_touch_scale), 0.7, 1.4));
   for (const Layout& control : Controls()) {
     float control_x, control_y;
     Place(control, width, height, control_x, control_y);
     const float dx = x - control_x;
     const float dy = y - control_y;
-    // A generous target: a thumb lands off-centre.
-    const float sc = float(std::clamp(REXCVAR_GET(fm4_touch_scale), 0.7, 1.4));
     const float reach = control.radius * height * sc * 1.25f;
     const float distance = std::sqrt(dx * dx + dy * dy);
     if (distance <= reach && (best == Control::kNone || distance < best_distance)) {
@@ -169,32 +177,21 @@ TouchPad::Control TouchPad::Hit(float x, float y, float width, float height) con
 void TouchPad::OnTouchEvent(rex::ui::TouchEvent& e) {
   if (REXCVAR_GET(fm4_touch_controls) == "off") return;
   const auto* window = e.target();
-  if (!window) {
-    return;
-  }
+  if (!window) return;
   const float width = float(window->GetActualPhysicalWidth());
   const float height = float(window->GetActualPhysicalHeight());
-  if (width <= 0.0f || height <= 0.0f) {
-    return;
-  }
+  if (width <= 0.0f || height <= 0.0f) return;
   std::function<void()> menu_cb;
   {
     std::lock_guard lock(mutex_);
     width_ = width;
     height_ = height;
     const auto insets = window->GetSafeAreaInsets();
-    if (float(insets.left) != safe_left_ || float(insets.top) != safe_top_ ||
-        float(insets.right) != safe_right_ || float(insets.bottom) != safe_bottom_) {
-      REXLOG_INFO("Touch controls: safe area insets left {} top {} right {} bottom {}",
-                  insets.left, insets.top, insets.right, insets.bottom);
-    }
     safe_left_ = float(insets.left);
     safe_top_ = float(insets.top);
     safe_right_ = float(insets.right);
     safe_bottom_ = float(insets.bottom);
-    if (suspended_) {
-      return;
-    }
+    if (suspended_) return;
     last_touch_ = std::chrono::steady_clock::now();
     switch (e.action()) {
       case rex::ui::TouchEvent::Action::kDown: {
@@ -236,9 +233,7 @@ void TouchPad::Changed() {
     std::lock_guard lock(mutex_);
     changed = changed_;
   }
-  if (changed) {
-    changed();
-  }
+  if (changed) changed();
 }
 
 bool TouchPad::Visible() const {
@@ -253,13 +248,13 @@ bool TouchPad::Visible() const {
 rex::input::X_INPUT_GAMEPAD TouchPad::State() const {
   rex::input::X_INPUT_GAMEPAD pad = {};
   std::lock_guard lock(mutex_);
-  if (suspended_) {
-    return pad;
-  }
+  if (suspended_) return pad;
   uint16_t buttons = 0;
+  bool stick_held = false;
   for (const auto& [id, finger] : fingers_) {
     switch (finger.control) {
       case Control::kStick: {
+        stick_held = true;
         const float travel = std::max(1.0f, kStickTravel * height_);
         const float sens = float(std::clamp(REXCVAR_GET(fm4_steer_sens), 0.5, 2.0));
         const float x = std::clamp(((finger.x - finger.origin_x) / travel) * sens, -1.0f, 1.0f);
@@ -268,40 +263,30 @@ rex::input::X_INPUT_GAMEPAD TouchPad::State() const {
         pad.thumb_ly = int16_t(-y * 32767.0f);
         break;
       }
-      case Control::kThrottle:
-        pad.right_trigger = 255;
-        break;
-      case Control::kBrake:
-        pad.left_trigger = 255;
-        break;
-      case Control::kA:
-        buttons |= rex::input::X_INPUT_GAMEPAD_A;
-        break;
-      case Control::kB:
-        buttons |= rex::input::X_INPUT_GAMEPAD_B;
-        break;
-      case Control::kX:
-        buttons |= rex::input::X_INPUT_GAMEPAD_X;
-        break;
-      case Control::kY:
-        buttons |= rex::input::X_INPUT_GAMEPAD_Y;
-        break;
-      case Control::kLeftBumper:
-        buttons |= rex::input::X_INPUT_GAMEPAD_LEFT_SHOULDER;
-        break;
-      case Control::kRightBumper:
-        buttons |= rex::input::X_INPUT_GAMEPAD_RIGHT_SHOULDER;
-        break;
-      case Control::kBack:
-        buttons |= rex::input::X_INPUT_GAMEPAD_BACK;
-        break;
-      case Control::kStart:
-        buttons |= rex::input::X_INPUT_GAMEPAD_START;
-        break;
+      case Control::kThrottle: pad.right_trigger = 255; break;
+      case Control::kBrake: pad.left_trigger = 255; break;
+      case Control::kA: buttons |= rex::input::X_INPUT_GAMEPAD_A; break;
+      case Control::kB: buttons |= rex::input::X_INPUT_GAMEPAD_B; break;
+      case Control::kX: buttons |= rex::input::X_INPUT_GAMEPAD_X; break;
+      case Control::kY: buttons |= rex::input::X_INPUT_GAMEPAD_Y; break;
+      case Control::kLeftBumper: buttons |= rex::input::X_INPUT_GAMEPAD_LEFT_SHOULDER; break;
+      case Control::kRightBumper: buttons |= rex::input::X_INPUT_GAMEPAD_RIGHT_SHOULDER; break;
+      case Control::kBack: buttons |= rex::input::X_INPUT_GAMEPAD_BACK; break;
+      case Control::kStart: buttons |= rex::input::X_INPUT_GAMEPAD_START; break;
       case Control::kMenu:
-      case Control::kNone:
-        break;
+      case Control::kNone: break;
     }
+  }
+  if (!stick_held && REXCVAR_GET(fm4_gyro_steer)) {
+    const float raw = gyro_steer_;
+    const float dead = 0.03f;
+    float shaped = 0.0f;
+    if (std::abs(raw) > dead) {
+      shaped = (raw - (raw > 0.0f ? dead : -dead)) / (1.0f - dead);
+      const float gsens = float(std::clamp(REXCVAR_GET(fm4_gyro_sens), 0.4, 2.5));
+      shaped = std::clamp(shaped * gsens, -1.0f, 1.0f);
+    }
+    pad.thumb_lx = int16_t(shaped * 32767.0f);
   }
   pad.buttons = buttons;
   return pad;
@@ -321,15 +306,16 @@ std::vector<TouchPad::Shape> TouchPad::Shapes(float width, float height) const {
     }
     shapes.push_back(std::move(shape));
   }
-  // The stick where the finger holds it, or its resting place.
   Shape stick;
   stick.stick = true;
   Place({Control::kStick, "", 0.16f, 0.70f, kStickTravel}, width, height, stick.x, stick.y);
   stick.radius = kStickTravel * height * sc;
   stick.stick_x = stick.x;
   stick.stick_y = stick.y;
+  bool held = false;
   for (const auto& [id, finger] : fingers_) {
     if (finger.control == Control::kStick) {
+      held = true;
       stick.pressed = true;
       stick.x = finger.origin_x;
       stick.y = finger.origin_y;
@@ -340,8 +326,19 @@ std::vector<TouchPad::Shape> TouchPad::Shapes(float width, float height) const {
       stick.stick_y = stick.y + dy * scale;
     }
   }
+  if (!held && REXCVAR_GET(fm4_gyro_steer)) {
+    const float gsens = float(std::clamp(REXCVAR_GET(fm4_gyro_sens), 0.4, 2.5));
+    stick.stick_x = stick.x + std::clamp(gyro_steer_ * gsens, -1.0f, 1.0f) * stick.radius;
+  }
   shapes.push_back(std::move(stick));
   return shapes;
 }
 
 }  // namespace fm4_static_recomp::ui
+
+#ifdef __ANDROID__
+extern "C" JNIEXPORT void JNICALL
+Java_studio_deimos_fm4recomp_Fm4Activity_nativeSetGyroSteer(JNIEnv*, jclass, jfloat axis) {
+  fm4_static_recomp::ui::TouchPad::Get().SetGyroSteer(axis);
+}
+#endif

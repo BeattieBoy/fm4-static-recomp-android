@@ -10,7 +10,12 @@ import android.provider.Settings;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.util.Log;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.view.Display;
+import android.view.Surface;
 import android.content.Context;
 import android.content.SharedPreferences;
 import android.graphics.Matrix;
@@ -56,7 +61,13 @@ import org.libsdl.app.SDLActivity;
  *       --es env.PINYON_SHIFT_FH1_RENDER_TEST_SCRIPT /sdcard/.../route.fh1test \
  *       --esa args --gpu_backend=null
  */
-public class Fm4Activity extends SDLActivity {
+public class Fm4Activity extends SDLActivity implements SensorEventListener {
+    private SensorManager sensorManager;
+    private Sensor gyroSensor;
+    private boolean gyroEnabled;
+    private volatile boolean nativeLoaded;
+    private final float[] rotMat = new float[9];
+    private float accelFiltered = 0.0f;
     private static final String TAG = "PinyonShift";
     private static final int REQUEST_GPU_DRIVER_ZIP = 0x5053;
     private File driversDir;
@@ -137,6 +148,52 @@ public class Fm4Activity extends SDLActivity {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
         }
+        gyroEnabled = getSharedPreferences("fm4_launcher", Context.MODE_PRIVATE).getBoolean("gyro_steer", false);
+        if (gyroEnabled) {
+            sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+            if (sensorManager != null) {
+                gyroSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR);
+                if (gyroSensor == null) gyroSensor = sensorManager.getDefaultSensor(Sensor.TYPE_GRAVITY);
+                if (gyroSensor == null) gyroSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ACCELEROMETER);
+                gyroEnabled = (gyroSensor != null);
+            }
+        }
+    }
+
+    @Override protected void onResume() {
+        super.onResume();
+        if (gyroEnabled && sensorManager != null && gyroSensor != null) {
+            sensorManager.registerListener(this, gyroSensor, SensorManager.SENSOR_DELAY_GAME);
+        }
+    }
+
+    @Override protected void onPause() {
+        if (sensorManager != null) sensorManager.unregisterListener(this);
+        if (nativeLoaded) { try { nativeSetGyroSteer(0.0f); } catch (Throwable ignored) {} }
+        super.onPause();
+    }
+
+    @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+
+    @Override public void onSensorChanged(SensorEvent event) {
+        if (!gyroEnabled || !nativeLoaded || event.values == null) return;
+        Display d = getDisplay();
+        int rot = d != null ? d.getRotation() : Surface.ROTATION_90;
+        float axis = 0.0f;
+        int t = event.sensor.getType();
+        if (t == Sensor.TYPE_GAME_ROTATION_VECTOR && event.values.length >= 3) {
+            SensorManager.getRotationMatrixFromVector(rotMat, event.values);
+            float sinTilt = (rot == Surface.ROTATION_270) ? -rotMat[7] : rotMat[7];
+            float angle = (float) Math.asin(Math.max(-1.0f, Math.min(1.0f, sinTilt)));
+            axis = Math.max(-1.0f, Math.min(1.0f, angle / 0.65f));
+        } else if (event.values.length >= 2) {
+            float ny = Math.max(-1.0f, Math.min(1.0f, event.values[1] / 9.81f));
+            float sinTilt = (rot == Surface.ROTATION_270) ? -ny : ny;
+            float raw = Math.max(-1.0f, Math.min(1.0f, (float) Math.asin(sinTilt) / 0.65f));
+            accelFiltered = accelFiltered * 0.72f + raw * 0.28f;
+            axis = accelFiltered;
+        }
+        try { nativeSetGyroSteer(axis); } catch (Throwable ignored) {}
     }
 
     // Native logging survives ROMs which silence logcat. This is a launch
@@ -185,6 +242,7 @@ public class Fm4Activity extends SDLActivity {
                     + "(Cortex-A55, Cortex-A75 or newer); this device's CPU is older.");
         }
         super.loadLibraries();
+        nativeLoaded = true;
     }
 
     // Whether the kernel lists every given feature for the CPU. True when
@@ -451,6 +509,8 @@ public class Fm4Activity extends SDLActivity {
             }
         });
     }
+
+    private static native void nativeSetGyroSteer(float axis);
 
     private static void setDefaultEnvironment(String name, String value) {
         if (Os.getenv(name) == null) {

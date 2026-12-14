@@ -77,6 +77,7 @@
              first (ONE_CLICK_SETUP_BACKLOG A-4). -->
         <activity
             android:name="studio.deimos.fm4recomp.SetupActivity"
+            android:screenOrientation="sensorLandscape"
             android:label="FM4 Recomp"
             android:theme="@android:style/Theme.DeviceDefault.NoActionBar"
             android:configChanges="orientation|screenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode"

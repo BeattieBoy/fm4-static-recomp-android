@@ -87,7 +87,7 @@ def cmd_package(a, t=None):
     res, uns = st / "res.zip", st / "unsigned.apk"
     run([t["aapt2"], "compile", "--dir", ROOT / "android/res", "-o", res])
     run([t["aapt2"], "link", "-o", uns, "-I", t["jar"], "--manifest", st / "AndroidManifest.xml", res,
-         "--min-sdk-version", str(CFG["min_sdk"]), "--target-sdk-version", str(CFG["target_sdk"]), "--version-name", "0.5.0", "--version-code", "500"])
+         "--min-sdk-version", str(CFG["min_sdk"]), "--target-sdk-version", str(CFG["target_sdk"]), "--version-name", "0.6.0", "--version-code", "600"])
     srcs = sorted((sdk / "thirdparty/sdl3/android-project/app/src/main/java").rglob("*.java")) + sorted((ROOT / "android/java").rglob("*.java"))
     run([t["javac"], "-source", "1.8", "-target", "1.8", "-nowarn", "-Xlint:-options", "-bootclasspath", t["jar"], "-classpath", t["jar"], "-encoding", "UTF-8", "-d", st / "classes", *srcs])
     cj = st / "classes.jar"
@@ -96,6 +96,8 @@ def cmd_package(a, t=None):
     run([t["d8"], "--release", "--min-api", str(CFG["min_sdk"]), "--lib", t["jar"], "--output", st / "dex", cj])
     with zipfile.ZipFile(uns, "a", zipfile.ZIP_DEFLATED, strict_timestamps=False) as apk:
         apk.write(st / "dex/classes.dex", "classes.dex")
+        for af in sorted((ROOT / "android/assets").rglob("*")) if (ROOT / "android/assets").is_dir() else []:
+            if af.is_file(): apk.write(af, "assets/" + af.relative_to(ROOT / "android/assets").as_posix())
         xpso = ROOT / "config/shaders/4D530910.fbo.vk.xpso"
         if xpso.is_file(): apk.write(xpso, "assets/shaders/4D530910.fbo.vk.xpso")
         for d in (WORK / "drivers/turnip-gen8-v37", ROOT / "android/drivers/turnip-gen8-v37"):

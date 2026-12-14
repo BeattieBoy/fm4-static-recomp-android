@@ -10,8 +10,12 @@ import android.content.pm.PackageInfo;
 import android.content.pm.PackageInstaller;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.content.pm.ActivityInfo;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
@@ -27,6 +31,8 @@ import android.widget.Button;
 import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
@@ -134,6 +140,9 @@ public class SetupActivity extends Activity implements View.OnClickListener {
     private TextView updateText;
     private Button updateButton;
     private CheckBox vertexStoresCheck;
+    private LinearLayout wifiBox;
+    private Button wifiToggleButton;
+    private LinearLayout telemetryGrid;
     private BroadcastReceiver installReceiver;
     private final Map<String, CheckBox> groupChecks = new LinkedHashMap<>();
     private final Map<String, String> groupSets = new HashMap<>();
@@ -146,6 +155,7 @@ public class SetupActivity extends Activity implements View.OnClickListener {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         File external = getExternalFilesDir(null);
         base = external != null ? external : getFilesDir();
         buildLayout();
@@ -231,83 +241,191 @@ public class SetupActivity extends Activity implements View.OnClickListener {
     }
 
     private void buildLayout() {
-        getWindow().setStatusBarColor(Color.rgb(15, 26, 20));
-        ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(Color.rgb(15, 26, 20));
-        LinearLayout column = new LinearLayout(this);
-        column.setOrientation(LinearLayout.VERTICAL);
-        column.setPadding(dp(28), dp(24), dp(28), dp(32));
-        scroll.addView(column);
+        getWindow().setStatusBarColor(LauncherSettings.BG_BASE);
+        getWindow().setNavigationBarColor(LauncherSettings.BG_BASE);
 
-        text(column, "FM4 Recomp", 26, Color.WHITE, true);
-        intro = text(column, "", 15, MUTED, false);
-        // No Qualcomm kernel GPU driver: probably Mali (Tensor, Exynos, Dimensity), which
-        // the game refuses at start unless the opt-in at the bottom is ticked.
-        if (!new File("/sys/class/kgsl/kgsl-3d0").exists() && !hasArguments(VERTEX_STORES_FALLBACK)) {
-            text(column, "This device does not look like a Snapdragon (Adreno). If the game closes at "
-                    + "start, scroll down to Experimental and tick \"Allow GPUs without vertex "
-                    + "shader stores\", then try again.", 14, ACCENT, false)
-                    .setPadding(0, dp(12), 0, 0);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(LauncherSettings.BG_BASE);
+
+        ImageView bgImage = new ImageView(this);
+        bgImage.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        Bitmap bgBmp = loadBackgroundAsset();
+        if (bgBmp != null) {
+            bgImage.setImageBitmap(bgBmp);
+            root.addView(bgImage, new FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         }
 
-        playButton = button(column, "Play");
+        View scrim = new View(this);
+        scrim.setBackground(new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+                new int[] {0x9C141619, 0x52141619, 0x94141619}));
+        root.addView(scrim, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        LinearLayout split = new LinearLayout(this);
+        split.setOrientation(LinearLayout.HORIZONTAL);
+        split.setWeightSum(10.0f);
+        split.setPadding(dp(16), dp(12), dp(16), dp(12));
+        root.addView(split, new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // LEFT PANE: Brand + Telemetry Card above Play + Play + Folder/Wi-Fi
+        ScrollView leftScroll = new ScrollView(this);
+        leftScroll.setVerticalScrollBarEnabled(false);
+        split.addView(leftScroll, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 4.0f));
+
+        LinearLayout leftCol = new LinearLayout(this);
+        leftCol.setOrientation(LinearLayout.VERTICAL);
+        leftCol.setPadding(0, 0, dp(10), dp(8));
+        leftScroll.addView(leftCol);
+
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        leftCol.addView(header);
+        try {
+            ImageView appIcon = new ImageView(this);
+            appIcon.setImageDrawable(getPackageManager().getApplicationIcon(getApplicationInfo()));
+            LinearLayout.LayoutParams icLp = new LinearLayout.LayoutParams(dp(40), dp(40));
+            icLp.rightMargin = dp(10);
+            header.addView(appIcon, icLp);
+        } catch (Exception ignored) {}
+        LinearLayout titleCol = new LinearLayout(this);
+        titleCol.setOrientation(LinearLayout.VERTICAL);
+        header.addView(titleCol);
+        TextView brand = new TextView(this);
+        brand.setText("FM4 RECOMP");
+        brand.setTextColor(LauncherSettings.TEXT_MAIN);
+        brand.setTextSize(TypedValue.COMPLEX_UNIT_SP, 20);
+        brand.setTypeface(Typeface.DEFAULT_BOLD);
+        titleCol.addView(brand);
+        TextView ver = new TextView(this);
+        ver.setText("v0.6.0 ? " + LauncherTools.gpuSummary());
+        ver.setTextColor(0xFFE35D6E);
+        ver.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
+        titleCol.addView(ver);
+
+        intro = text(leftCol, "", 12.5f, LauncherSettings.TEXT_MUTED, false);
+
+        if (!new File("/sys/class/kgsl/kgsl-3d0").exists() && !hasArguments(VERTEX_STORES_FALLBACK)) {
+            text(leftCol, "Non-Adreno GPU detected. If it closes on start, enable fallback in Tools.",
+                    12, 0xFFFFB74D, false);
+        }
+
+        // Read-only Telemetry Summary Card directly ABOVE Play
+        LinearLayout statsCard = new LinearLayout(this);
+        statsCard.setOrientation(LinearLayout.VERTICAL);
+        statsCard.setBackground(LauncherTools.cardBg(LauncherSettings.CARD_BG, 14, this));
+        statsCard.setPadding(dp(12), dp(10), dp(12), dp(10));
+        LinearLayout.LayoutParams scLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        scLp.topMargin = dp(10);
+        leftCol.addView(statsCard, scLp);
+
+        TextView statsHdr = new TextView(this);
+        statsHdr.setText("CURRENT PROFILE");
+        statsHdr.setTextColor(0xFFE35D6E);
+        statsHdr.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11);
+        statsHdr.setTypeface(Typeface.DEFAULT_BOLD);
+        statsHdr.setPadding(0, 0, 0, dp(4));
+        statsCard.addView(statsHdr);
+
+        telemetryGrid = new LinearLayout(this);
+        telemetryGrid.setOrientation(LinearLayout.VERTICAL);
+        statsCard.addView(telemetryGrid);
+
+        // Primary PLAY Button
+        playButton = new Button(this);
+        playButton.setText("PLAY");
+        playButton.setAllCaps(false);
+        playButton.setTextColor(Color.WHITE);
         playButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 18);
-        ((LinearLayout.LayoutParams) playButton.getLayoutParams()).topMargin = dp(14);
-        LinearLayout wifiBox = new LinearLayout(this);
+        playButton.setTypeface(Typeface.DEFAULT_BOLD);
+        playButton.setBackground(LauncherTools.roundedBg(LauncherSettings.BURGUNDY, LauncherSettings.GARNET, 12, this));
+        playButton.setOnClickListener(this);
+        LinearLayout.LayoutParams playLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, dp(48));
+        playLp.topMargin = dp(10);
+        leftCol.addView(playButton, playLp);
+
+        LinearLayout actionRow = new LinearLayout(this);
+        actionRow.setOrientation(LinearLayout.HORIZONTAL);
+        actionRow.setWeightSum(2.0f);
+        LinearLayout.LayoutParams arLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        arLp.topMargin = dp(8);
+        leftCol.addView(actionRow, arLp);
+
+        folderButton = new Button(this);
+        folderButton.setText("Game Folder...");
+        folderButton.setAllCaps(false);
+        folderButton.setTextColor(LauncherSettings.TEXT_MAIN);
+        folderButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        folderButton.setBackground(LauncherTools.roundedBg(LauncherSettings.CARD_BG, LauncherSettings.GARNET, 10, this));
+        folderButton.setOnClickListener(this);
+        LinearLayout.LayoutParams fLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f);
+        fLp.rightMargin = dp(4);
+        actionRow.addView(folderButton, fLp);
+
+        wifiToggleButton = new Button(this);
+        wifiToggleButton.setText("PC Wi-Fi");
+        wifiToggleButton.setAllCaps(false);
+        wifiToggleButton.setTextColor(LauncherSettings.TEXT_MAIN);
+        wifiToggleButton.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        wifiToggleButton.setBackground(LauncherTools.roundedBg(LauncherSettings.CARD_BG, LauncherSettings.GARNET, 10, this));
+        wifiToggleButton.setOnClickListener(this);
+        LinearLayout.LayoutParams wLp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f);
+        wLp.leftMargin = dp(4);
+        actionRow.addView(wifiToggleButton, wLp);
+
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(1000);
+        progress.setVisibility(View.GONE);
+        LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        barParams.topMargin = dp(8);
+        leftCol.addView(progress, barParams);
+        progressText = text(leftCol, "", 12, Color.WHITE, false);
+
+        wifiBox = new LinearLayout(this);
         wifiBox.setOrientation(LinearLayout.VERTICAL);
-        wifiBox.setVisibility(View.GONE);
-        column.addView(wifiBox);
-        text(wifiBox, "From your PC over Wi-Fi", 18, ACCENT, true).setPadding(0, dp(16), 0, 0);
-        text(wifiBox, "On the PC, open the FM4 Recomp launcher, choose Android, then Share on Wi-Fi, "
-                + "and keep that panel open. This device and the PC must be on the same network.",
-                14, MUTED, false);
-        discoveryText = text(wifiBox, "Looking for the PC…", 14, Color.WHITE, false);
-        addressField = field(wifiBox, "PC address, such as 192.168.1.20",
+        wifiBox.setBackground(LauncherTools.cardBg(LauncherSettings.CARD_BG, 14, this));
+        wifiBox.setPadding(dp(12), dp(10), dp(12), dp(12));
+        wifiBox.setVisibility(gameReady() ? View.GONE : View.VISIBLE);
+        LinearLayout.LayoutParams wbLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        wbLp.topMargin = dp(8);
+        leftCol.addView(wifiBox, wbLp);
+
+        text(wifiBox, "From PC over Wi-Fi", 14, 0xFFE35D6E, true);
+        discoveryText = text(wifiBox, "Looking for PC...", 12, Color.WHITE, false);
+        addressField = field(wifiBox, "PC IP (e.g. 192.168.1.20)",
                 InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-        codeField = field(wifiBox, "Six-digit code from the launcher", InputType.TYPE_CLASS_NUMBER);
+        codeField = field(wifiBox, "6-digit code", InputType.TYPE_CLASS_NUMBER);
         codeField.setFilters(new InputFilter[] {new InputFilter.LengthFilter(6)});
         connectButton = button(wifiBox, "Connect");
-        updateText = text(wifiBox, "", 14, ACCENT, false);
+        connectButton.setBackground(LauncherTools.roundedBg(LauncherSettings.BURGUNDY, LauncherSettings.GARNET, 10, this));
+        connectButton.setTextColor(Color.WHITE);
+        updateText = text(wifiBox, "", 12, 0xFFE35D6E, false);
         updateText.setVisibility(View.GONE);
         updateButton = button(wifiBox, "Install update");
         updateButton.setVisibility(View.GONE);
         groupsBox = new LinearLayout(this);
         groupsBox.setOrientation(LinearLayout.VERTICAL);
         wifiBox.addView(groupsBox);
-        spaceText = text(wifiBox, "", 13, MUTED, false);
+        spaceText = text(wifiBox, "", 12, LauncherSettings.TEXT_MUTED, false);
         spaceText.setVisibility(View.GONE);
         copyButton = button(wifiBox, "Copy to this device");
         copyButton.setVisibility(View.GONE);
-        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
-        progress.setMax(1000);
-        progress.setVisibility(View.GONE);
-        LinearLayout.LayoutParams barParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        barParams.topMargin = dp(12);
-        column.addView(progress, barParams);
-        progressText = text(column, "", 13, Color.WHITE, false);
 
-        text(column, "From a folder", 18, ACCENT, true).setPadding(0, dp(20), 0, 0);
-        text(column, "Or copy the extracted game folder (the one holding default.xex, in the install folder's "
-                + ".local\\game\\base on the PC) to this device over USB, for example into Download, "
-                + "and choose it here. It is copied into the app; you can delete the copy afterwards.",
-                14, MUTED, false);
-        folderButton = button(column, "Choose folder…");
-
-        LauncherSettings.attach(this, column, base);
-
-        text(column, "Experimental", 18, ACCENT, true).setPadding(0, dp(20), 0, 0);
-        text(column, "For GPUs the game closes on at start, such as Mali (Google Tensor, Exynos, "
-                + "Dimensity). Vertex shader memory writes are skipped, so some effects or results "
-                + "may differ. Leave it off on Snapdragon.",
-                14, MUTED, false);
+        // Experimental Mali checkbox (hosted inside Right Pane Tools tab)
         vertexStoresCheck = new CheckBox(this);
-        vertexStoresCheck.setTextColor(Color.WHITE);
+        vertexStoresCheck.setTextColor(LauncherSettings.TEXT_MAIN);
+        vertexStoresCheck.setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f);
         vertexStoresCheck.setText("Allow GPUs without vertex shader stores");
         vertexStoresCheck.setChecked(hasArguments(VERTEX_STORES_FALLBACK));
         vertexStoresCheck.setOnCheckedChangeListener(new CompoundButton.OnCheckedChangeListener() {
-            @Override
-            public void onCheckedChanged(CompoundButton view, boolean checked) {
+            @Override public void onCheckedChanged(CompoundButton view, boolean checked) {
                 try {
                     setArguments(VERTEX_STORES_FALLBACK, checked);
                 } catch (IOException error) {
@@ -315,9 +433,56 @@ public class SetupActivity extends Activity implements View.OnClickListener {
                 }
             }
         });
-        column.addView(vertexStoresCheck);
 
-        setContentView(scroll);
+        // RIGHT PANE: Settings Categories + Cards
+        LinearLayout rightPane = new LinearLayout(this);
+        rightPane.setOrientation(LinearLayout.VERTICAL);
+        rightPane.setPadding(dp(12), 0, 0, 0);
+        split.addView(rightPane, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.MATCH_PARENT, 6.0f));
+
+        LauncherSettings.attach(this, rightPane, base, vertexStoresCheck, new Runnable() {
+            @Override public void run() {
+                updateTelemetry();
+            }
+        });
+        updateTelemetry();
+        setContentView(root);
+    }
+
+    private Bitmap loadBackgroundAsset() {
+        String[] names = {"launcher_bg.jpg", "launcher_bg.jpeg", "launcher_bg.png", "launcher_bg.webp"};
+        for (String name : names) {
+            try (InputStream in = getAssets().open(name)) {
+                Bitmap b = BitmapFactory.decodeStream(in);
+                if (b != null) return b;
+            } catch (IOException ignored) {}
+        }
+        return null;
+    }
+
+    private void updateTelemetry() {
+        if (telemetryGrid == null) return;
+        telemetryGrid.removeAllViews();
+        String[] pairs = LauncherSettings.summaryPairs(this, base);
+        for (int i = 0; i + 1 < pairs.length; i += 2) {
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(0, dp(2), 0, dp(2));
+            TextView k = new TextView(this);
+            k.setText(pairs[i]);
+            k.setTextColor(LauncherSettings.TEXT_MUTED);
+            k.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            row.addView(k, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0f));
+
+            TextView v = new TextView(this);
+            v.setText(pairs[i + 1]);
+            v.setTextColor(LauncherSettings.TEXT_MAIN);
+            v.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            v.setTypeface(Typeface.DEFAULT_BOLD);
+            v.setGravity(Gravity.END);
+            row.addView(v, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+            telemetryGrid.addView(row);
+        }
     }
 
     @Override
@@ -327,38 +492,35 @@ public class SetupActivity extends Activity implements View.OnClickListener {
         else if (view == folderButton) chooseFolder();
         else if (view == playButton) startGame();
         else if (view == updateButton) installUpdate();
+        else if (view == wifiToggleButton && wifiBox != null) {
+            wifiBox.setVisibility(wifiBox.getVisibility() == View.VISIBLE ? View.GONE : View.VISIBLE);
+        }
     }
 
-    // UI changes from the worker threads.
     private void later(final TextView view, final String text) {
         runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                view.setText(text);
-            }
+            @Override public void run() { view.setText(text); }
         });
     }
 
     private void refreshLater() {
         runOnUiThread(new Runnable() {
-            @Override
-            public void run() {
-                refresh();
-            }
+            @Override public void run() { refresh(); }
         });
     }
 
     private void refresh() {
         boolean ready = gameReady();
         intro.setText(ready
-                ? "Game is installed and ready. Choose FPS, resolution and touch settings below, then tap Play."
-                : "The game files are not on this device yet. They come from your PC, where the game was "
-                  + "built from your own disc. About 8 GB is needed.");
+                ? "Game files ready. Tune profile on the right, then tap PLAY."
+                : "No game files yet. Choose Disc 1 folder or transfer over Wi-Fi.");
         playButton.setEnabled(ready && !busy);
+        playButton.setAlpha(ready && !busy ? 1.0f : 0.45f);
         connectButton.setEnabled(!busy);
         folderButton.setEnabled(!busy);
         copyButton.setEnabled(!busy);
         updateButton.setEnabled(!busy);
+        updateTelemetry();
     }
 
     // ---- Discovery and pairing ------------------------------------------
@@ -1213,7 +1375,7 @@ public class SetupActivity extends Activity implements View.OnClickListener {
         }
         final Uri picked = data.getData();
         if (requestCode == LauncherTools.REQ_DRIVER_ZIP || requestCode == LauncherTools.REQ_EXPORT_LOG
-                || requestCode == LauncherTools.REQ_BACKUP_SAVES || requestCode == LauncherTools.REQ_RESTORE_SAVES || requestCode == LauncherTools.REQ_DISC2_FOLDER) {
+                || requestCode == LauncherTools.REQ_BACKUP_SAVES || requestCode == LauncherTools.REQ_RESTORE_SAVES || requestCode == LauncherTools.REQ_DISC2_FOLDER || requestCode == LauncherTools.REQ_DLC_FOLDER) {
             if (requestCode == LauncherTools.REQ_DISC2_FOLDER) android.widget.Toast.makeText(this, "Importing Disc 2 packages...", android.widget.Toast.LENGTH_LONG).show();
             new Thread(new Runnable() {
                 @Override public void run() {
@@ -1231,6 +1393,9 @@ public class SetupActivity extends Activity implements View.OnClickListener {
                         } else if (requestCode == LauncherTools.REQ_DISC2_FOLDER) {
                             int n = LauncherTools.importDisc2Tree(SetupActivity.this, base, picked);
                             msg = "Disc 2 imported (" + n + " packages). Installs on Play.";
+                        } else if (requestCode == LauncherTools.REQ_DLC_FOLDER) {
+                            int n = LauncherTools.importDlcTree(SetupActivity.this, base, picked);
+                            msg = "DLC imported (" + n + " files). Installs on Play.";
                         } else {
                             int n = LauncherTools.restoreSaves(SetupActivity.this, base, picked);
                             msg = "Saves restored (" + n + " files)";
@@ -1242,7 +1407,10 @@ public class SetupActivity extends Activity implements View.OnClickListener {
                     runOnUiThread(new Runnable() {
                         @Override public void run() {
                             if (requestCode == LauncherTools.REQ_DRIVER_ZIP) LauncherSettings.refreshDrivers(SetupActivity.this, base);
-                            if (requestCode == LauncherTools.REQ_DISC2_FOLDER) LauncherSettings.sync(SetupActivity.this, base);
+                            if (requestCode == LauncherTools.REQ_DISC2_FOLDER || requestCode == LauncherTools.REQ_DLC_FOLDER) {
+                                LauncherSettings.sync(SetupActivity.this, base);
+                                LauncherSettings.rebuild();
+                            }
                             android.widget.Toast.makeText(SetupActivity.this, fmsg, android.widget.Toast.LENGTH_LONG).show();
                         }
                     });
