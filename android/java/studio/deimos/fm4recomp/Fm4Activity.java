@@ -79,8 +79,11 @@ public class Fm4Activity extends SDLActivity implements SensorEventListener {
         setDefaultEnvironment("HOME", getFilesDir().getAbsolutePath());
         setDefaultEnvironment("PINYON_SHIFT_STATE_ROOT",
                 new File(base, "state").getAbsolutePath());
-        setDefaultEnvironment("PINYON_SHIFT_GAME_ROOT",
-                new File(base, "game/base").getAbsolutePath());
+        // Disc 1 in the app's folder, or where the player keeps it (an SD
+        // card, read in place: ExternalStorage). Set at every start, so a
+        // folder linked or unlinked since the last start counts.
+        setEnvironment("PINYON_SHIFT_GAME_ROOT",
+                ExternalStorage.gameRoot(this, base).getAbsolutePath());
         // Custom GPU drivers (Mesa Turnip) the player copied in, chosen with
         // android_gpu_driver; the runtime copies the chosen one inside.
         driversDir = new File(base, "state/drivers");
@@ -287,7 +290,7 @@ public class Fm4Activity extends SDLActivity implements SensorEventListener {
         List<String> arguments = new ArrayList<>();
         File _b = getExternalFilesDir(null); if (_b == null) _b = getFilesDir();
         new File(_b, "state/user").mkdirs(); new File(_b, "state/cache").mkdirs(); new File(_b, "state/config").mkdirs(); new File(_b, "state/logs").mkdirs();
-        arguments.add("--game_data_root=" + new File(_b, "game/base").getAbsolutePath());
+        arguments.add("--game_data_root=" + ExternalStorage.gameRoot(this, _b).getAbsolutePath());
         arguments.add("--user_data_root=" + new File(_b, "state/user").getAbsolutePath());
         arguments.add("--cache_root=" + new File(_b, "state/cache").getAbsolutePath());
         arguments.add("--fm4_config_root=" + new File(_b, "state/config").getAbsolutePath());

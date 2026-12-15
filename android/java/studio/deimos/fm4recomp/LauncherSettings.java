@@ -214,8 +214,8 @@ final class LauncherSettings {
         int layoutIdx = prefs.getInt("tlayout_idx", 0);
         boolean gyro = prefs.getBoolean("gyro_steer", false);
         boolean vsync = prefs.getBoolean("vsync", true);
-        int d2 = LauncherTools.countDisc2Packages(base);
-        int dlc = LauncherTools.countDlcPackages(base);
+        int d2 = LauncherTools.countDisc2Packages(c, base);
+        int dlc = LauncherTools.countDlcPackages(c, base);
 
         String[] resNames = {"Native", "720p", "540p", "480p", "1440p 2x"};
         String res = (resIdx >= 0 && resIdx < resNames.length) ? resNames[resIdx] : "Native";
@@ -376,8 +376,8 @@ final class LauncherSettings {
         });
 
         LinearLayout dCard2 = makeCard(act, pages[2], "Disc 2 & DLC / Car & Track Packs");
-        int d2Cnt = LauncherTools.countDisc2Packages(base);
-        int dlcCnt = LauncherTools.countDlcPackages(base);
+        int d2Cnt = LauncherTools.countDisc2Packages(act, base);
+        int dlcCnt = LauncherTools.countDlcPackages(act, base);
         addBtn(act, dCard2, d2Cnt > 0 ? ("Disc 2 Packages (" + d2Cnt + "/4) ? Reimport...") : "Import Disc 2 Folder...", false,
                 new View.OnClickListener() {
                     @Override public void onClick(View v) {
@@ -392,13 +392,14 @@ final class LauncherSettings {
                 });
 
         // --- TAB 3: Tools & System ---
+        if (act instanceof SetupActivity) storageCard((SetupActivity) act, pages[3], base);
         LinearLayout tCard1 = makeCard(act, pages[3], "Integrity & Maintenance");
         addBtn(act, tCard1, "Verify Game Files (Integrity Check)", true, new View.OnClickListener() {
             @Override public void onClick(View v) {
                 Toast.makeText(act, "Checking game files...", Toast.LENGTH_SHORT).show();
                 new Thread(new Runnable() {
                     @Override public void run() {
-                        final String report = LauncherTools.verifyGameFiles(base);
+                        final String report = LauncherTools.verifyGameFiles(act, base);
                         act.runOnUiThread(new Runnable() {
                             @Override public void run() {
                                 new AlertDialog.Builder(act, android.R.style.Theme_DeviceDefault_Dialog_Alert)
@@ -462,6 +463,52 @@ final class LauncherSettings {
                 ((ViewGroup) hostMaliCheck.getParent()).removeView(hostMaliCheck);
             }
             tCard3.addView(hostMaliCheck);
+        }
+    }
+
+    // Where the game files are: in the app, or read in place from an SD card
+    // or shared storage (ExternalStorage). Folders are linked by choosing them
+    // with "Game Folder..." or the Disc 2 / DLC import buttons.
+    private static void storageCard(final SetupActivity act, LinearLayout page, final File base) {
+        LinearLayout card = makeCard(act, page, "Game Files Location (SD Card)");
+        boolean access = ExternalStorage.hasAccess();
+        final File game = ExternalStorage.linked(act, ExternalStorage.GAME);
+        final File disc2 = ExternalStorage.linked(act, ExternalStorage.DISC2);
+        final File dlc = ExternalStorage.linked(act, ExternalStorage.DLC);
+        label(act, card, "All files access: " + (access ? "granted" : "not granted (needed to play from an SD card)"),
+                12, access ? TEXT_MUTED : 0xFFFFB74D, false);
+        label(act, card, "Disc 1: " + (game != null ? game.getAbsolutePath() : "app storage"), 12, TEXT_MAIN, false);
+        label(act, card, "Disc 2: " + (disc2 != null ? disc2.getAbsolutePath() : "app storage"), 12, TEXT_MAIN, false);
+        label(act, card, "DLC: " + (dlc != null ? dlc.getAbsolutePath() : "app storage"), 12, TEXT_MAIN, false);
+        label(act, card, "To play from an SD card, choose the folder with Game Folder... (Disc 1) or the Disc 2 / DLC "
+                + "buttons, then pick \"Use in place\". Nothing is copied.", 11.5f, TEXT_MUTED, false);
+        if (!access) {
+            addBtn(act, card, "Grant All Files Access...", true, new View.OnClickListener() {
+                @Override public void onClick(View v) { ExternalStorage.requestAccess(act); }
+            });
+        }
+        addBtn(act, card, "Type a Disc 1 Folder Path...", false, new View.OnClickListener() {
+            @Override public void onClick(View v) { act.enterGamePath(); }
+        });
+        if (game != null) {
+            addBtn(act, card, "Stop Using External Disc 1 Folder", false, new View.OnClickListener() {
+                @Override public void onClick(View v) { act.unlinkFolder(ExternalStorage.GAME, "Disc 1"); }
+            });
+            if (new File(base, "game/base").isDirectory()) {
+                addBtn(act, card, "Delete Old Disc 1 Copy in App Storage", false, new View.OnClickListener() {
+                    @Override public void onClick(View v) { act.deleteInternalCopy("game/base", "Disc 1"); }
+                });
+            }
+        }
+        if (disc2 != null) {
+            addBtn(act, card, "Stop Using External Disc 2 Folder", false, new View.OnClickListener() {
+                @Override public void onClick(View v) { act.unlinkFolder(ExternalStorage.DISC2, "Disc 2"); }
+            });
+        }
+        if (dlc != null) {
+            addBtn(act, card, "Stop Using External DLC Folder", false, new View.OnClickListener() {
+                @Override public void onClick(View v) { act.unlinkFolder(ExternalStorage.DLC, "DLC"); }
+            });
         }
     }
 
@@ -537,9 +584,9 @@ final class LauncherSettings {
         out.add("--fh1_async_specialized_passes=" + asyncSh);
         out.add("--android_gpu_driver=" + (drv != null && !drv.isEmpty() ? drv : "auto"));
         out.add("--fm4_steer_sens=" + (steerIdx == 0 ? "0.75" : (steerIdx == 2 ? "1.35" : (steerIdx == 3 ? "1.7" : "1.0"))));
-        File d2 = LauncherTools.disc2DirIfPresent(base);
+        File d2 = LauncherTools.disc2DirIfPresent(c, base);
         if (d2 != null) out.add("--fm4_disc2_packages=" + d2.getAbsolutePath());
-        File dlc = LauncherTools.dlcDirIfPresent(base);
+        File dlc = LauncherTools.dlcDirIfPresent(c, base);
         if (dlc != null) out.add("--fm4_dlc_packages=" + dlc.getAbsolutePath());
 
         try (BufferedWriter bw = new BufferedWriter(new OutputStreamWriter(

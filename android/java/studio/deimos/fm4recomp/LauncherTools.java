@@ -178,35 +178,37 @@ final class LauncherTools {
         return n;
     }
 
-    static File disc2DirIfPresent(File base) {
-        File dir = new File(base, "game/disc2");
-        for (int i = 1; i <= 4; i++) {
-            File f = new File(dir, "4d5309100000000" + i);
-            if (f.isFile() && f.length() > 0) return dir;
-        }
-        return null;
+    // Disc 2's folder: the one linked in place (an SD card), or game/disc2.
+    static File disc2Dir(Context c, File base) {
+        File linked = ExternalStorage.linked(c, ExternalStorage.DISC2);
+        return linked != null ? linked : new File(base, "game/disc2");
     }
 
-    static int countDisc2Packages(File base) {
-        File dir = new File(base, "game/disc2");
-        int n = 0;
-        for (int i = 1; i <= 4; i++) {
-            File f = new File(dir, "4d5309100000000" + i);
-            if (f.isFile() && f.length() > 0) n++;
-        }
-        return n;
+    static File disc2DirIfPresent(Context c, File base) {
+        File dir = disc2Dir(c, base);
+        return ExternalStorage.countDisc2(dir) > 0 ? dir : null;
     }
 
-    static File dlcDirIfPresent(File base) {
-        File dir = new File(base, "game/dlc");
-        return countDlcPackages(base) > 0 ? dir : null;
+    static int countDisc2Packages(Context c, File base) {
+        return ExternalStorage.countDisc2(disc2Dir(c, base));
     }
 
-    static int countDlcPackages(File base) {
-        return countRegularPackages(new File(base, "game/dlc"));
+    // The DLC folder: the one linked in place, or game/dlc.
+    static File dlcDir(Context c, File base) {
+        File linked = ExternalStorage.linked(c, ExternalStorage.DLC);
+        return linked != null ? linked : new File(base, "game/dlc");
     }
 
-    private static int countRegularPackages(File f) {
+    static File dlcDirIfPresent(Context c, File base) {
+        File dir = dlcDir(c, base);
+        return countRegularPackages(dir) > 0 ? dir : null;
+    }
+
+    static int countDlcPackages(Context c, File base) {
+        return countRegularPackages(dlcDir(c, base));
+    }
+
+    static int countRegularPackages(File f) {
         if (!f.exists()) return 0;
         if (f.isFile()) {
             String n = f.getName();
@@ -314,25 +316,32 @@ final class LauncherTools {
         }
     }
 
-    static String verifyGameFiles(File base) {
+    static String verifyGameFiles(Context c, File base) {
         StringBuilder sb = new StringBuilder();
-        File inc = new File(base, "game/.copy-incomplete");
-        File gbase = new File(base, "game/base");
+        File external = ExternalStorage.linked(c, ExternalStorage.GAME);
+        // The copy marker belongs to a copy into the app; a linked folder has none.
+        boolean incomplete = external == null && new File(base, "game/.copy-incomplete").exists();
+        File gbase = ExternalStorage.gameRoot(c, base);
         File xex = new File(gbase, "default.xex");
         File xmedia = new File(gbase, "XMediaFacade_default.xex");
         File speech = new File(gbase, "SpeechFacade_default.xex");
         File media = new File(gbase, "media");
+        if (!media.isDirectory()) media = new File(gbase, "Media");
         int[] stats = {0, 0};
         long[] bytes = {0};
         scanDir(gbase, stats, bytes);
         int mediaFiles = countFiles(media);
-        int d2 = countDisc2Packages(base);
-        int dlc = countDlcPackages(base);
+        int d2 = countDisc2Packages(c, base);
+        int dlc = countDlcPackages(c, base);
         boolean xpso = new File(base, "state/cache/shaders/shareable/4D530910.fbo.vk.xpso").isFile();
 
-        boolean ok = !inc.exists() && xex.isFile() && xex.length() > (1L << 20) && mediaFiles > 50 && stats[1] == 0;
+        boolean ok = !incomplete && xex.isFile() && xex.length() > (1L << 20) && mediaFiles > 50 && stats[1] == 0;
         sb.append("Overall Status: ").append(ok ? "HEALTHY (Ready to Play)" : "ISSUES DETECTED").append("\n\n");
-        sb.append(inc.exists() ? "[FAIL] Copy incomplete marker present\n" : "[OK] No incomplete copy marker\n");
+        sb.append("Disc 1 location: ").append(external != null ? gbase + " (in place)" : "app storage").append("\n");
+        if (external != null && !ExternalStorage.hasAccess()) {
+            sb.append("[FAIL] All files access is off: the external folder cannot be read\n");
+        }
+        sb.append(incomplete ? "[FAIL] Copy incomplete marker present\n" : "[OK] No incomplete copy marker\n");
         sb.append(xex.isFile() && xex.length() > (1L << 20)
                 ? String.format(Locale.ROOT, "[OK] default.xex (%.1f MB)\n", xex.length() / 1048576.0)
                 : "[FAIL] default.xex missing or corrupted\n");

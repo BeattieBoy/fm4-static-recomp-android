@@ -1,6 +1,8 @@
 package studio.deimos.fm4recomp;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -37,6 +39,7 @@ import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import org.json.JSONArray;
 import org.json.JSONException;
@@ -82,7 +85,9 @@ import java.util.regex.Pattern;
  * system's folder picker.
  *
  * Files go where tools/pinyon.py android push-data puts them: the game in
- * files/game/base, the rest in files/state. A copy that stops resumes where
+ * files/game/base, the rest in files/state. A folder chosen on the device
+ * can instead be used in place (an SD card, say): nothing is copied and the
+ * game reads it there, with All files access (ExternalStorage). A copy that stops resumes where
  * it was. The save is replaced only when chosen here, after a backup.
  *
  * The PC's mods (with its custom radio stations and the XE mod) come as a
@@ -151,6 +156,12 @@ public class SetupActivity extends Activity implements View.OnClickListener {
     private String server;
     private volatile boolean busy;
     private volatile boolean discovering;
+    // A folder to use in place once All files access is granted: the player
+    // is in system settings and comes back through onResume.
+    private String pendingKind;
+    private String pendingWhat;
+    private String pendingPath;
+    private boolean lastAccess;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -158,6 +169,12 @@ public class SetupActivity extends Activity implements View.OnClickListener {
         setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE);
         File external = getExternalFilesDir(null);
         base = external != null ? external : getFilesDir();
+        if (savedInstanceState != null) {
+            pendingKind = savedInstanceState.getString("pendingKind");
+            pendingWhat = savedInstanceState.getString("pendingWhat");
+            pendingPath = savedInstanceState.getString("pendingPath");
+        }
+        lastAccess = ExternalStorage.hasAccess();
         buildLayout();
         refresh();
         installReceiver = new BroadcastReceiver() {
@@ -171,6 +188,38 @@ public class SetupActivity extends Activity implements View.OnClickListener {
     }
 
     @Override
+    protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("pendingKind", pendingKind);
+        state.putString("pendingWhat", pendingWhat);
+        state.putString("pendingPath", pendingPath);
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        // Back from the All files access screen (or the card was put in or
+        // taken out while away): show what can be read now.
+        boolean access = ExternalStorage.hasAccess();
+        if (access != lastAccess) {
+            lastAccess = access;
+            LauncherSettings.rebuild();
+        }
+        if (pendingPath != null) {
+            String kind = pendingKind, what = pendingWhat;
+            File path = new File(pendingPath);
+            pendingKind = pendingWhat = pendingPath = null;
+            if (access) {
+                linkInPlace(kind, what, path);
+            } else {
+                progressText.setText("All files access is still off, so " + what + " was not linked. "
+                        + "Choose the folder again to retry, or pick Copy into app.");
+            }
+        }
+        if (!busy) refresh();
+    }
+
+    @Override
     protected void onDestroy() {
         discovering = false;
         if (installReceiver != null) unregisterReceiver(installReceiver);
@@ -178,6 +227,9 @@ public class SetupActivity extends Activity implements View.OnClickListener {
     }
 
     private boolean gameReady() {
+        if (ExternalStorage.linked(this, ExternalStorage.GAME) != null) {
+            return ExternalStorage.linkedGameReadable(this);
+        }
         return new File(base, "game/base/default.xex").isFile() && !new File(base, INCOMPLETE).exists();
     }
 
@@ -442,7 +494,8 @@ public class SetupActivity extends Activity implements View.OnClickListener {
 
         LauncherSettings.attach(this, rightPane, base, vertexStoresCheck, new Runnable() {
             @Override public void run() {
-                updateTelemetry();
+                if (intro != null && playButton != null) refresh();
+                else updateTelemetry();
             }
         });
         updateTelemetry();
@@ -511,9 +564,18 @@ public class SetupActivity extends Activity implements View.OnClickListener {
 
     private void refresh() {
         boolean ready = gameReady();
-        intro.setText(ready
-                ? "Game files ready. Tune profile on the right, then tap PLAY."
-                : "No game files yet. Choose Disc 1 folder or transfer over Wi-Fi.");
+        File linked = ExternalStorage.linked(this, ExternalStorage.GAME);
+        if (linked != null && !ready) {
+            intro.setText(!ExternalStorage.hasAccess()
+                    ? "Disc 1 is set to " + linked + ", but All files access is off. Turn it on in Tools > "
+                      + "Game Files Location."
+                    : "Disc 1 is set to " + linked + ", which cannot be read. Is the SD card in?");
+        } else {
+            intro.setText(ready
+                    ? (linked != null ? "Playing Disc 1 from " + linked + ". " : "Game files ready. ")
+                      + "Tune profile on the right, then tap PLAY."
+                    : "No game files yet. Choose Disc 1 folder or transfer over Wi-Fi.");
+        }
         playButton.setEnabled(ready && !busy);
         playButton.setAlpha(ready && !busy ? 1.0f : 0.45f);
         connectButton.setEnabled(!busy);
@@ -766,6 +828,7 @@ public class SetupActivity extends Activity implements View.OnClickListener {
             public void run() {
                 try {
                     copyFromPc(code, chosen);
+                    if (chosen.contains("game")) ExternalStorage.unlink(SetupActivity.this, ExternalStorage.GAME);
                     finish("Done. Press Play.", true);
                 } catch (IOException | JSONException error) {
                     Log.e(TAG, "copy failed", error);
@@ -1374,6 +1437,28 @@ public class SetupActivity extends Activity implements View.OnClickListener {
             return;
         }
         final Uri picked = data.getData();
+        if (requestCode == REQUEST_FOLDER || requestCode == LauncherTools.REQ_DISC2_FOLDER
+                || requestCode == LauncherTools.REQ_DLC_FOLDER) {
+            File path = ExternalStorage.pathFromTree(this, picked);
+            if (path != null) {
+                String kind = requestCode == REQUEST_FOLDER ? ExternalStorage.GAME
+                        : requestCode == LauncherTools.REQ_DISC2_FOLDER ? ExternalStorage.DISC2 : ExternalStorage.DLC;
+                String what = requestCode == REQUEST_FOLDER ? "Disc 1"
+                        : requestCode == LauncherTools.REQ_DISC2_FOLDER ? "Disc 2" : "DLC";
+                offerInPlace(kind, what, path, new Runnable() {
+                    @Override public void run() { copyIntoApp(requestCode, picked); }
+                });
+                return;
+            }
+        }
+        copyIntoApp(requestCode, picked);
+    }
+
+    // The folder copied into the app, as before folders could be used in
+    // place; or one of the other Tools pickers' answers.
+    private void copyIntoApp(final int requestCode, final Uri picked) {
+        if (requestCode == LauncherTools.REQ_DISC2_FOLDER) ExternalStorage.unlink(this, ExternalStorage.DISC2);
+        if (requestCode == LauncherTools.REQ_DLC_FOLDER) ExternalStorage.unlink(this, ExternalStorage.DLC);
         if (requestCode == LauncherTools.REQ_DRIVER_ZIP || requestCode == LauncherTools.REQ_EXPORT_LOG
                 || requestCode == LauncherTools.REQ_BACKUP_SAVES || requestCode == LauncherTools.REQ_RESTORE_SAVES || requestCode == LauncherTools.REQ_DISC2_FOLDER || requestCode == LauncherTools.REQ_DLC_FOLDER) {
             if (requestCode == LauncherTools.REQ_DISC2_FOLDER) android.widget.Toast.makeText(this, "Importing Disc 2 packages...", android.widget.Toast.LENGTH_LONG).show();
@@ -1421,7 +1506,11 @@ public class SetupActivity extends Activity implements View.OnClickListener {
         if (requestCode != REQUEST_FOLDER) {
             return;
         }
-        final Uri tree = data.getData();
+        final Uri tree = picked;
+        if (ExternalStorage.linked(this, ExternalStorage.GAME) != null) {
+            ExternalStorage.unlink(this, ExternalStorage.GAME);
+            LauncherSettings.rebuild();
+        }
         busy = true;
         refresh();
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
@@ -1439,6 +1528,141 @@ public class SetupActivity extends Activity implements View.OnClickListener {
                 }
             }
         }, "FolderImport").start();
+    }
+
+    // ---- Folders used in place (SD card) -------------------------------
+
+    private void offerInPlace(final String kind, final String what, final File path, final Runnable copy) {
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Use " + what + " in place?")
+                .setMessage(path + "\n\nUse in place: the game reads the files from this folder (an SD card or "
+                        + "shared storage). Nothing is copied. The folder has to stay there and the card has to "
+                        + "be in when you play. Needs All files access.\n\nCopy into app: copies the files into "
+                        + "the app's own storage, as before.")
+                .setPositiveButton("Use in place", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { linkInPlace(kind, what, path); }
+                })
+                .setNeutralButton("Copy into app", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) { copy.run(); }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    // Checks the folder (on a worker thread: an SD card can be slow to
+    // list) and links it; asks for All files access first when needed.
+    void linkInPlace(final String kind, final String what, final File path) {
+        if (!ExternalStorage.hasAccess()) {
+            pendingKind = kind;
+            pendingWhat = what;
+            pendingPath = path.getAbsolutePath();
+            progressText.setText("Turn on All files access for FM4 Recomp, then come back here to finish linking "
+                    + what + ".");
+            ExternalStorage.requestAccess(this);
+            return;
+        }
+        progressText.setText("Checking " + path + "...");
+        new Thread(new Runnable() {
+            @Override public void run() {
+                File folder = path;
+                String error = null;
+                if (ExternalStorage.GAME.equals(kind)) {
+                    error = ExternalStorage.checkGameFolder(path);
+                } else if (ExternalStorage.DISC2.equals(kind)) {
+                    folder = ExternalStorage.findDisc2Folder(path);
+                    if (folder == null) error = "no Disc 2 packages (4d53091000000001 to 4) in " + path;
+                } else if (LauncherTools.countRegularPackages(path) == 0) {
+                    error = "no DLC package files in " + path;
+                }
+                final File linked = folder;
+                final String problem = error;
+                runOnUiThread(new Runnable() {
+                    @Override public void run() {
+                        if (problem != null) {
+                            progressText.setText(what + " not linked: " + problem + ".");
+                            return;
+                        }
+                        ExternalStorage.link(SetupActivity.this, kind, linked);
+                        LauncherSettings.sync(SetupActivity.this, base);
+                        LauncherSettings.rebuild();
+                        String note = ExternalStorage.GAME.equals(kind) ? "" : " Installs into your save on Play.";
+                        progressText.setText(what + " is read in place from " + linked + "." + note);
+                        Toast.makeText(SetupActivity.this, what + " linked: " + linked, Toast.LENGTH_LONG).show();
+                        refresh();
+                    }
+                });
+            }
+        }, "LinkFolder").start();
+    }
+
+    // Tools > Game Files Location: for a folder the picker will not offer
+    // (some devices refuse an SD card's top folder).
+    void enterGamePath() {
+        final EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        File current = ExternalStorage.linked(this, ExternalStorage.GAME);
+        List<String> cards = ExternalStorage.removableRoots(this);
+        input.setText(current != null ? current.getAbsolutePath()
+                : (cards.isEmpty() ? "/storage/emulated/0/" : cards.get(0) + "/"));
+        input.setSelection(input.getText().length());
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Disc 1 folder path")
+                .setMessage("The folder holding default.xex and media/"
+                        + (cards.isEmpty() ? "." : ". SD card: " + String.join(", ", cards)))
+                .setView(input)
+                .setPositiveButton("Use in place", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        String text = input.getText().toString().trim();
+                        if (!text.isEmpty()) linkInPlace(ExternalStorage.GAME, "Disc 1", new File(text));
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    void unlinkFolder(String kind, String what) {
+        ExternalStorage.unlink(this, kind);
+        LauncherSettings.sync(this, base);
+        LauncherSettings.rebuild();
+        refresh();
+        Toast.makeText(this, what + " now comes from app storage. The external folder was not touched.",
+                Toast.LENGTH_LONG).show();
+    }
+
+    // Frees the space of a copy made before the folder was used in place.
+    void deleteInternalCopy(final String relative, final String what) {
+        new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert)
+                .setTitle("Delete " + what + " copy?")
+                .setMessage("Deletes the copy of " + what + " in the app's storage (" + new File(base, relative)
+                        + "). The external folder you play from is not touched. Saves are not touched.")
+                .setPositiveButton("Delete", new DialogInterface.OnClickListener() {
+                    @Override public void onClick(DialogInterface d, int w) {
+                        new Thread(new Runnable() {
+                            @Override public void run() {
+                                deleteTree(new File(base, relative));
+                                new File(base, INCOMPLETE).delete();
+                                runOnUiThread(new Runnable() {
+                                    @Override public void run() {
+                                        LauncherSettings.rebuild();
+                                        Toast.makeText(SetupActivity.this, what + " copy deleted.",
+                                                Toast.LENGTH_LONG).show();
+                                    }
+                                });
+                            }
+                        }, "DeleteCopy").start();
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private static void deleteTree(File file) {
+        File[] children = file.listFiles();
+        if (children != null) {
+            for (File child : children) deleteTree(child);
+        }
+        file.delete();
     }
 
     private static final class Entry {

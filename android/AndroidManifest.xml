@@ -38,6 +38,12 @@
          title dereferences null on that path. Nothing contacts a server. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
+    <!-- Game files kept on an SD card or in shared storage (ExternalStorage):
+         the launcher and the game read them in place instead of copying them
+         into the app. The player grants "All files access" in system
+         settings; without it the game files must be copied in as before. -->
+    <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE" />
+
     <!-- The setup screen copies the game files from the player's PC on the
          local network (SetupActivity), over plain HTTP to the launcher: the
          PC has no certificate a phone would trust, and a pairing code guards
