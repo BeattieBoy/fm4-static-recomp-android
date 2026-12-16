@@ -6,13 +6,16 @@ import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.Color;
+import android.graphics.Point;
 import android.graphics.Typeface;
 import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowManager;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
@@ -20,6 +23,7 @@ import android.widget.CheckBox;
 import android.widget.CompoundButton;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.Spinner;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -57,8 +61,99 @@ final class LauncherSettings {
         "--fm4_show_fps=", "--vulkan_present_mode=", "--async_shader_compilation=",
         "--fh1_async_specialized_passes=", "--android_gpu_driver=", "--fm4_steer_sens=",
         "--fm4_disc2_packages=", "--fm4_gyro_steer=", "--fm4_gyro_sens=",
-        "--fm4_touch_layout=", "--fm4_dlc_packages="
+        "--fm4_touch_layout=", "--fm4_dlc_packages=",
+        "--present_allow_overscan_cutoff=", "--present_safe_area_x=", "--present_safe_area_y="
     };
+
+    // Fill Screen's stretch/crop balance. The game's picture is 16:9; Fill
+    // Screen always covers a wider (or taller) screen, and this slider, in
+    // FILL_STEPS steps, sets how: step 0 stretches the whole picture, the last
+    // step crops it (top and bottom on a phone) with no stretch, and the steps
+    // between crop part of it and stretch the rest. It drives the presenter's
+    // overscan cut-off: the safe area is the least share of the picture kept
+    // on screen, and the presenter never crops more than the screen needs.
+    // 16:9 Original never crops.
+    static final String FILL_PREF = "fill_crop_step";
+    static final int FILL_STEPS = 10;
+    static final int FILL_DEFAULT = 0;
+
+    // How much wider (or taller) than 16:9 the screen is, >= 1. The game runs
+    // landscape.
+    static double screenRatio(Context c) {
+        WindowManager wm = (WindowManager) c.getSystemService(Context.WINDOW_SERVICE);
+        if (wm == null) return 1.0;
+        Point p = new Point();
+        wm.getDefaultDisplay().getRealSize(p);
+        int w = Math.max(p.x, p.y), h = Math.min(p.x, p.y);
+        if (w <= 0 || h <= 0) return 1.0;
+        double r = (w * 9.0) / (h * 16.0);
+        return r >= 1.0 ? r : 1.0 / r;
+    }
+
+    static int fillStep(SharedPreferences prefs) {
+        return Math.max(0, Math.min(FILL_STEPS, prefs.getInt(FILL_PREF, FILL_DEFAULT)));
+    }
+
+    // The presenter's safe area in percent for a step; 100 means no cropping.
+    static int safeAreaPercent(Context c, int step) {
+        double kept = 100.0 * (1.0 - step / (double) FILL_STEPS * (1.0 - 1.0 / screenRatio(c)));
+        // Floor at the last step so no sliver of stretch is left; the
+        // presenter crops no more than the screen needs anyway.
+        int pct = step >= FILL_STEPS ? (int) Math.floor(kept) : (int) Math.round(kept);
+        return Math.max(1, Math.min(100, pct));
+    }
+
+    // {stretch %, crop %} the presenter gives at a step: it keeps the safe
+    // area's share of the picture (or all it needs) and stretches that share
+    // to the screen.
+    static int[] fillAmounts(Context c, int step) {
+        double r = screenRatio(c);
+        double kept = Math.max(safeAreaPercent(c, step) / 100.0, 1.0 / r);
+        return new int[] {
+            Math.max(0, (int) Math.round((r * kept - 1.0) * 100.0)),
+            Math.max(0, (int) Math.round((1.0 - kept) * 100.0))
+        };
+    }
+
+    private static String fillHint(Context c, int step) {
+        int[] a = fillAmounts(c, step);
+        if (a[0] == 0 && a[1] == 0) return "This screen is 16:9: nothing is stretched or cropped.";
+        return "Stretched " + a[0] + "%  |  Cropped " + a[1] + "%";
+    }
+
+    // The slider in its own box, shown only while Aspect Ratio is Fill Screen.
+    private static LinearLayout addFillSlider(final Context c, LinearLayout col, final File base) {
+        final SharedPreferences prefs = c.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        LinearLayout box = new LinearLayout(c);
+        box.setOrientation(LinearLayout.VERTICAL);
+        col.addView(box, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        int cur = fillStep(prefs);
+        final TextView title = label(c, box, "Fill: Stretch <-> Crop (" + cur + "/" + FILL_STEPS + ")",
+                12, TEXT_MUTED, false);
+        title.setPadding(0, dp(c, 8), 0, dp(c, 2));
+        SeekBar bar = new SeekBar(c);
+        bar.setMax(FILL_STEPS);
+        bar.setProgress(cur);
+        bar.setProgressTintList(ColorStateList.valueOf(GARNET));
+        bar.setThumbTintList(ColorStateList.valueOf(0xFFE35D6E));
+        box.addView(bar, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
+        final TextView hint = label(c, box, fillHint(c, cur), 11.5f, TEXT_MAIN, false);
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar s, int v, boolean user) {
+                title.setText("Fill: Stretch <-> Crop (" + v + "/" + FILL_STEPS + ")");
+                hint.setText(fillHint(c, v));
+            }
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {
+                prefs.edit().putInt(FILL_PREF, s.getProgress()).apply();
+                sync(c, base);
+            }
+        });
+        box.setVisibility(prefs.getInt("aspect_idx", 0) == 0 ? View.VISIBLE : View.GONE);
+        return box;
+    }
 
     private static int dp(Context c, float v) {
         return LauncherTools.dp(c, v);
@@ -221,7 +316,12 @@ final class LauncherSettings {
         String res = (resIdx >= 0 && resIdx < resNames.length) ? resNames[resIdx] : "Native";
         String fps = (fpsIdx == 0 ? "30 FPS" : (fpsIdx == 2 ? "120 FPS" : "60 FPS")) + (vsync ? " ? VSync" : "");
         String gfx = (resIdx == 2 || resIdx == 3 || gfxIdx == 1) ? "Low (Perf)" : (gfxIdx == 2 ? "High (2x MSAA)" : "Balanced");
-        String aspect = aspectIdx == 1 ? "16:9 Original" : "Fill Screen";
+        String aspect = "16:9 Original";
+        if (aspectIdx != 1) {
+            int[] fill = fillAmounts(c, fillStep(prefs));
+            aspect = "Fill Screen" + (fill[0] == 0 && fill[1] == 0 ? ""
+                    : " (" + fill[0] + "% stretch, " + fill[1] + "% crop)");
+        }
         String ctrl = (layoutIdx == 1 ? "Manual (M???)" : "Standard") + (gyro ? " + Gyro" : "");
         String drvShort = "auto".equals(drv) ? "Auto" : ("system".equals(drv) ? "System" : drv);
         String packs = "D2: " + d2 + "/4 ? DLC: " + dlc;
@@ -315,8 +415,17 @@ final class LauncherSettings {
         LinearLayout gRow1 = makeRow(act, gCard1);
         addSpinner(act, makeCell(act, gRow1, true), base, "FPS Limit",
                 new String[] {"30 FPS (Battery)", "60 FPS (Smooth)", "120 FPS (Max)"}, "fps_idx", 1);
-        addSpinner(act, makeCell(act, gRow1, false), base, "Aspect Ratio",
+        Spinner aspectSpinner = addSpinner(act, makeCell(act, gRow1, false), base, "Aspect Ratio",
                 new String[] {"Fill Screen", "16:9 Original"}, "aspect_idx", 0);
+        final LinearLayout fillBox = addFillSlider(act, gCard1, base);
+        aspectSpinner.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(AdapterView<?> p, View v, int pos, long id) {
+                prefs.edit().putInt("aspect_idx", pos).apply();
+                fillBox.setVisibility(pos == 0 ? View.VISIBLE : View.GONE);
+                sync(act, base);
+            }
+            @Override public void onNothingSelected(AdapterView<?> p) {}
+        });
 
         LinearLayout gRow2 = makeRow(act, gCard1);
         addSpinner(act, makeCell(act, gRow2, true), base, "Resolution",
@@ -556,6 +665,10 @@ final class LauncherSettings {
         out.add("--fm4_frame_rate=" + (fpsIdx == 0 ? "30" : (fpsIdx == 2 ? "120" : "60")));
         out.add("--fm4_full_rate_scenes=" + (fpsIdx != 0));
         out.add("--present_letterbox=" + (aspectIdx == 1));
+        int safeArea = aspectIdx == 1 ? 100 : safeAreaPercent(c, fillStep(prefs));
+        out.add("--present_allow_overscan_cutoff=" + (safeArea < 100));
+        out.add("--present_safe_area_x=" + safeArea);
+        out.add("--present_safe_area_y=" + safeArea);
         out.add("--android_allow_resolution_scale=" + (resIdx == 4));
         out.add("--resolution_scale=" + (resIdx == 4 ? "2" : "1"));
         out.add("--fm4_level_of_detail=" + (highMode ? "high" : "console"));
