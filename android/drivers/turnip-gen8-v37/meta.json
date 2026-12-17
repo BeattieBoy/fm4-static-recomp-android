@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "name": "Turnip Gen8 V37",
+  "description": "Turnip for a8xx",
+  "author": "StevenMXZ",
+  "packageVersion": "7",
+  "vendor": "Mesa",
+  "driverVersion": "Vulkan 1.4.359",
+  "minApi": 28,
+  "libraryName": "libvulkan_freedreno.so"
+}

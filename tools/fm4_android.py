@@ -75,8 +75,28 @@ def cmd_build(a):
         run([t["cmake"], "--build", fb, "--target", "amd_fidelityfx_vk", "-j", str(a.jobs)], cwd=ROOT, env=env)
     cmd_package(a, t)
 
+BUNDLED_DRIVER = "turnip-gen8-v37"
+
+def bundled_driver() -> Path:
+    """The folder of the GPU driver Auto loads on Adreno 7xx/830: meta.json and the library it
+    names. Without the library the app quietly runs the system driver (a black screen past the
+    menus on some phones), so the package stops here instead."""
+    looked = []
+    for d in (WORK / "drivers" / BUNDLED_DRIVER, ROOT / "android/drivers" / BUNDLED_DRIVER):
+        looked.append(str(d))
+        meta = d / "meta.json"
+        if not meta.is_file(): continue
+        try: lib = json.loads(meta.read_text("utf-8")).get("libraryName", "")
+        except ValueError as e: raise SystemExit(f"Bundled GPU driver: {meta} is not valid JSON ({e})")
+        if not lib or not (d / lib).is_file() or (d / lib).stat().st_size == 0:
+            raise SystemExit(f"Bundled GPU driver: {meta} names '{lib}', which is missing from {d}")
+        return d
+    raise SystemExit("Bundled GPU driver missing: no meta.json and driver library in " + " or ".join(looked)
+                     + ". Unpack the Turnip Gen8 V37 adrenotools zip (see the NOTICE.txt there) into one of them.")
+
 def cmd_package(a, t=None):
     t, sdk, bdir = t or tools(), rexsdk(), ROOT / "out/build/android-arm64-release"
+    bundled_driver()
     libs = [max([p for p in bdir.glob(f"**/{n}") if "CMakeFiles" not in p.parts], key=lambda p: p.stat().st_mtime) for n in LIBS + HOOKS]
     ffx = bdir / "fidelityfx-vk/ffx-api/libamd_fidelityfx_vk.so"
     if ffx.is_file(): libs.append(ffx)
@@ -87,7 +107,7 @@ def cmd_package(a, t=None):
     res, uns = st / "res.zip", st / "unsigned.apk"
     run([t["aapt2"], "compile", "--dir", ROOT / "android/res", "-o", res])
     run([t["aapt2"], "link", "-o", uns, "-I", t["jar"], "--manifest", st / "AndroidManifest.xml", res,
-         "--min-sdk-version", str(CFG["min_sdk"]), "--target-sdk-version", str(CFG["target_sdk"]), "--version-name", "0.6.2", "--version-code", "602"])
+         "--min-sdk-version", str(CFG["min_sdk"]), "--target-sdk-version", str(CFG["target_sdk"]), "--version-name", "0.6.3", "--version-code", "603"])
     srcs = sorted((sdk / "thirdparty/sdl3/android-project/app/src/main/java").rglob("*.java")) + sorted((ROOT / "android/java").rglob("*.java"))
     run([t["javac"], "-source", "1.8", "-target", "1.8", "-nowarn", "-Xlint:-options", "-bootclasspath", t["jar"], "-classpath", t["jar"], "-encoding", "UTF-8", "-d", st / "classes", *srcs])
     cj = st / "classes.jar"
@@ -100,10 +120,9 @@ def cmd_package(a, t=None):
             if af.is_file(): apk.write(af, "assets/" + af.relative_to(ROOT / "android/assets").as_posix())
         xpso = ROOT / "config/shaders/4D530910.fbo.vk.xpso"
         if xpso.is_file(): apk.write(xpso, "assets/shaders/4D530910.fbo.vk.xpso")
-        for d in (WORK / "drivers/turnip-gen8-v37", ROOT / "android/drivers/turnip-gen8-v37"):
-            if d.is_dir():
-                for f in sorted(d.iterdir()):
-                    if f.is_file(): apk.write(f, f"assets/drivers/turnip-gen8-v37/{f.name}")
+        drv = bundled_driver()
+        for f in sorted(drv.iterdir()):
+            if f.is_file(): apk.write(f, f"assets/drivers/{BUNDLED_DRIVER}/{f.name}")
         for l in libs:
             out_l = st / "lib" / l.name; run([t["strip"], "--strip-debug", "-o", out_l, l])
             apk.write(out_l, f"lib/arm64-v8a/{l.name}")

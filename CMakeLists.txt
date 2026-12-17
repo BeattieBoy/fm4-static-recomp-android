@@ -48,6 +48,7 @@ set(FM4_HOST_SOURCES
     src/game_language.cpp
     src/string_log.cpp
     src/scripted_input.cpp
+    src/vulkan_log_filter.cpp
     src/shader_cache/cache_writer.cpp
     src/shader_cache/disc_shaders.cpp
     src/config/host_config.cpp

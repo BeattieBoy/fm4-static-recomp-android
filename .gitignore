@@ -6,6 +6,8 @@ build/
 *.apk
 *.aab
 *.so
+# The GPU driver packaged with the game (tools/fm4_android.py requires it).
+!android/drivers/**/*.so
 *.o
 *.a
 *.exe

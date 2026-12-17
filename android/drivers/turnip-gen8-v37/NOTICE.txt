@@ -5,6 +5,12 @@ as an adrenotools driver package ("Turnip Gen8 V37", package version 7).
 Pinyon Shift bundles it unmodified as the recommended driver for Adreno 7xx
 and 8xx GPUs; android_gpu_driver chooses another driver or the system's.
 
+Package: Turnip_Gen8_V37.zip from the v37 release of
+https://github.com/StevenMXZ/Adreno-Tools-Drivers (SHA-256
+d0335542ec996fe33e83dfbec0d86aed301da95d22b671a88b40a4722d115b48), unpacked
+here as meta.json and libvulkan_freedreno.so. tools/fm4_android.py refuses to
+package the app without them.
+
 Mesa source: https://gitlab.freedesktop.org/mesa/mesa
 
 Turnip and most of Mesa are distributed under the MIT license:

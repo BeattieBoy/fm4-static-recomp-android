@@ -97,7 +97,21 @@ public class Fm4Activity extends SDLActivity implements SensorEventListener {
             setDefaultEnvironment("PINYON_SHIFT_ADRENO_MODEL", adreno);
             String recommended = recommendedDriver(adreno);
             if (recommended != null) {
-                setDefaultEnvironment("REX_ANDROID_RECOMMENDED_DRIVER", recommended);
+                // The bundled driver, or a Turnip driver the player imported
+                // when the package came without one (a build missing the
+                // .so ships its folder with only NOTICE.txt).
+                String usable = usableTurnipDriver(recommended);
+                if (usable != null) {
+                    if (!usable.equals(recommended)) {
+                        Log.w(TAG, "bundled GPU driver " + recommended
+                                + " has no library: auto uses the imported " + usable);
+                    }
+                    setDefaultEnvironment("REX_ANDROID_RECOMMENDED_DRIVER", usable);
+                } else if (prefersAutoDriver()) {
+                    Log.w(TAG, "no Turnip driver installed: auto uses the system driver");
+                    toast("No Turnip GPU driver found: running on the phone's own driver,"
+                            + " which can show a black screen. Import one in Drivers & DLC.");
+                }
             }
         }
         // Rally, once tools/prepare-fh1-rally.py's overlay was copied into
@@ -366,6 +380,52 @@ public class Fm4Activity extends SDLActivity implements SensorEventListener {
     // builds). Others keep the system's.
     private static String recommendedDriver(String adreno) {
         return adreno.startsWith("7") || "830".equals(adreno) ? "turnip-gen8-v37" : null;
+    }
+
+    // The driver folder "auto" should load: the recommended one when it holds
+    // a driver library, else an imported Turnip driver (the one whose name
+    // matches the recommended one's, ignoring case and punctuation, first),
+    // else null.
+    private String usableTurnipDriver(String recommended) {
+        if (hasDriverLibrary(new File(driversDir, recommended))) return recommended;
+        File[] folders = driversDir.listFiles();
+        if (folders == null) return null;
+        String wanted = recommended.replaceAll("[^A-Za-z0-9]", "").toLowerCase(Locale.ROOT);
+        List<String> turnip = new ArrayList<>();
+        for (File folder : folders) {
+            String name = folder.getName();
+            if (name.startsWith(".") || !hasDriverLibrary(folder)) continue;
+            String key = name.replaceAll("[^A-Za-z0-9]", "").toLowerCase(Locale.ROOT);
+            if (key.equals(wanted)) return name;
+            if (key.contains("turnip")) turnip.add(name);
+        }
+        if (turnip.isEmpty()) return null;
+        Collections.sort(turnip);
+        return turnip.get(turnip.size() - 1);
+    }
+
+    private static boolean hasDriverLibrary(File folder) {
+        File[] files = folder.listFiles();
+        if (files == null) return false;
+        for (File file : files) {
+            if (file.isFile() && file.getName().endsWith(".so")) return true;
+        }
+        return false;
+    }
+
+    // Whether the launch uses android_gpu_driver "auto" (the launcher's
+    // default): a driver the player picked by name is the game's to report.
+    private boolean prefersAutoDriver() {
+        String driver = getSharedPreferences(LauncherSettings.PREFS, Context.MODE_PRIVATE)
+                .getString("drv_name", "auto");
+        return driver == null || driver.isEmpty() || "auto".equals(driver);
+    }
+
+    // Called from the game's native thread when the GPU driver asked for
+    // could not be loaded and the system's runs instead.
+    public void onGpuDriverFallback() {
+        toast("The custom GPU driver did not load: running on the phone's own driver,"
+                + " which can show a black screen. Check Drivers & DLC, or the log.");
     }
 
     // Copies each driver folder under the package's assets/drivers into

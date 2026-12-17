@@ -29,6 +29,9 @@
 #include <rex/ui/overlay/achievement_notification.h>
 #include <rex/ui/overlay/debug_overlay.h>
 #include <rex/ui/vulkan/provider.h>
+#if defined(__ANDROID__)
+#include <rex/ui/vulkan/android_gpu_driver.h>
+#endif
 #include <rex/ui/window.h>
 #include <rex/ui/window_listener.h>
 #include <rex/ui/windowed_app_context.h>
@@ -59,6 +62,7 @@
 #include "ui/hostui/host_ui.h"
 #include "ui/touch_pad.h"
 #include "ui/hostui/ui_fonts.h"
+#include "vulkan_log_filter.h"
 
 REXCVAR_DECLARE(std::string, fm4_config_root);
 REXCVAR_DECLARE(std::string, fm4_write_graphics_schema);
@@ -111,6 +115,26 @@ class Fm4App final : public rex::ReXApp {
   }
 
  protected:
+#if defined(__ANDROID__)
+  // A custom GPU driver that was asked for (auto's pick for this GPU, or one
+  // chosen by name) but did not load leaves the system's driver running,
+  // which can draw nothing past the menus: says so in the log and on screen.
+  static void ReportGpuDriverFallback() {
+    const std::string wanted = rex::cvar::GetFlagByName("android_gpu_driver");
+    const char* const recommended = std::getenv("REX_ANDROID_RECOMMENDED_DRIVER");
+    const bool asked = wanted == "auto" ? recommended != nullptr && *recommended != '\0'
+                                        : !wanted.empty() && wanted != "system";
+    if (!asked || !rex::ui::vulkan::LoadedAndroidGpuDriver().empty()) {
+      return;
+    }
+    REXLOG_WARN("GPU driver: {} did not load, running on the system driver instead",
+                wanted == "auto" ? std::string(recommended) : wanted);
+    rex::ui::vulkan::CallAndroidActivityMethod("onGpuDriverFallback");
+  }
+#endif
+
+  void OnPostInitLogging() override { fm4_static_recomp::InstallVulkanLogFilter(); }
+
   void OnConfigurePaths(rex::PathConfig& paths) override {
     const std::string configured = REXCVAR_GET(fm4_config_root);
     const std::filesystem::path config_root =
@@ -259,6 +283,9 @@ class Fm4App final : public rex::ReXApp {
       const auto* const provider = static_cast<const rex::ui::vulkan::VulkanProvider*>(
           runtime()->graphics_system()->provider());
       fm4_static_recomp::ApplyGpuVendorDefaults(provider->vulkan_device()->properties().vendorID);
+#if defined(__ANDROID__)
+      ReportGpuDriverFallback();
+#endif
     }
     if (rex::ui::Window* const window = this->window()) {
       window->SetCursorVisibility(rex::ui::Window::CursorVisibility::kAutoHidden);
