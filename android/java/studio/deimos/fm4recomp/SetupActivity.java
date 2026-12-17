@@ -352,7 +352,12 @@ public class SetupActivity extends Activity implements View.OnClickListener {
         brand.setTypeface(Typeface.DEFAULT_BOLD);
         titleCol.addView(brand);
         TextView ver = new TextView(this);
-        ver.setText("v0.6.0 ? " + LauncherTools.gpuSummary());
+        String versionName = "?";
+        try {
+            versionName = getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (PackageManager.NameNotFoundException ignored) {
+        }
+        ver.setText("v" + versionName + " \u00B7 " + LauncherTools.gpuSummary());
         ver.setTextColor(0xFFE35D6E);
         ver.setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f);
         titleCol.addView(ver);
